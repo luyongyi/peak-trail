@@ -36,3 +36,26 @@ positions, comparing the old and new camera and the production section and
 occlusion code. This is a camera/geometry check, not a live multiplayer test.
 Automated regressions cover radial ordering, changing route radius, elevation,
 zoom, angle wrapping, near-axis noise, discontinuities and scene cut wiring.
+
+## Live-site correction: ordinary map orbit
+
+The follow correction above did not change the ordinary map browser. A direct
+check of production Level_116 reproduced the reported eccentric rotation:
+dragging the map moved the central climbing structure across the viewport.
+Production JS matched the released commit, excluding a missed deployment.
+
+`applySurveyPreset` still used the whole chapter's projected framing target.
+The offset summit and entrance influenced that target; the Pipe metadata only
+controlled the section plane. Exiting follow also replaced the orbit target
+with a point eight metres in front of the camera.
+
+Ordinary Kiln chapter orbit must share the verified Pipe X/Z axis. Its initial
+height can retain the chapter framing height, but fitting must recompute the
+distance against all retained points after locking the target, including the
+toolbar's reserved screen area. Setting target X/Z after the old fit without
+recomputing distance can crop the summit or entrance.
+
+This applies to chapter browsing and return paths from follow/free camera;
+the separate summit, full-map and other-chapter views retain their own framing.
+Horizontal orbit panning must not silently move the Kiln pivot away from the
+axis. Free-camera movement remains independent.

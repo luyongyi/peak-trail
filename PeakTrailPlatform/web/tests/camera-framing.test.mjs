@@ -28,7 +28,7 @@ function verifyFrame(points, options = {}) {
     const min = Math.min(...projected.map((point) => point[axis]));
     const max = Math.max(...projected.map((point) => point[axis]));
     assert.ok(min >= paddedLower - 1e-8 && max <= paddedUpper + 1e-8, `${axis} fits the padded viewport: ${min}, ${max}`);
-    assert.ok(Math.abs(min + max - 2 * midpoint) < 1e-8, `${axis} projected bounds are centered: ${min}, ${max}`);
+    if (!options.fixedTarget) assert.ok(Math.abs(min + max - 2 * midpoint) < 1e-8, `${axis} projected bounds are centered: ${min}, ${max}`);
   }
   for (const point of projected) assert.ok(point.z > -1 && point.z < 1, "near and far planes contain all geometry");
   return { frame, projected };
@@ -45,6 +45,19 @@ test("long diagonal terrain fits and centers its depth-dependent silhouette", ()
   const { projected } = verifyFrame(terrain, { aspect: 16 / 9 });
   assert.ok(Math.max(...projected.flatMap(({ x, y }) => [Math.abs(x), Math.abs(y)])) > 0.87,
     "the limiting dimension fills the available frame");
+});
+
+test("a fixed native pivot preserves complete geometry in portrait, landscape and toolbar-safe frames", () => {
+  const points = corners([-80,763,1900],[100,1233,2300]), fixedTarget = [0,1000,2047];
+  for (const aspect of [16/9,9/16,.4]) for(const direction of [[.52,.85,.62],[0,1,.000001]]) {
+    const options={aspect,direction,padding:1.02,fixedTarget,frame:{left:-1,right:1,bottom:-1,top:.65}};
+    const fit=verifyFrame(points,options).frame;
+    assert.deepEqual(fit.target,fixedTarget);
+    assert.ok(fit.distance >= fitPerspectivePoints(points,{...options,fixedTarget:undefined}).distance-1e-7);
+  }
+  for(const target of [null,[0,NaN,0],[0,0]]) assert.equal(fitPerspectivePoints(points,{fixedTarget:target}),null);
+  assert.equal(fitPerspectivePoints(points,{fixedTarget,frame:{left:.2,right:1,bottom:-1,top:1}}),null,
+    "a constrained target cannot fit a frame excluding the optical centre");
 });
 
 test("a tall tower fits vertically in both landscape and portrait viewports", () => {

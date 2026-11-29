@@ -295,6 +295,7 @@ export class TrailScene {
     this.freeCamera = new ReplayCamera({ THREE, camera: this.camera, controls: this.controls, canvas,
       onModeChange: (mode) => {
         this.surveyPreset = null;
+        this.syncKilnOrbitControls();
         this.cameraPlacementLabels = null;
         this.cameraPlacementNote = "";
         this.canvas.dispatchEvent(new CustomEvent("cameramodechange", { detail: { mode, help: REPLAY_CAMERA_HELP } }));
@@ -310,6 +311,7 @@ export class TrailScene {
     this.cameraSelectionRevision = 0;
     this.surveyPreset = null;
     this.controls.addEventListener("start", () => {
+      this.syncKilnOrbitControls();
       this.surveyPreset = null;
       ++this.cameraSelectionRevision;
     });
@@ -1324,6 +1326,7 @@ export class TrailScene {
         this.followPointer = null;
       }
     }
+    this.syncKilnOrbitControls({ preserveView: next === null });
     this.applyFollowMarkerOverlay();
     this.emitFollowStatus();
   }
@@ -2053,6 +2056,47 @@ export class TrailScene {
 
   selectedLayer() { return this.mapPack?.layers.find((entry) => entry.segment === this.activeSegment) || null; }
 
+  kilnOrbitAxis() {
+    if (!this.useMap || this.activeSegment !== 4 || this.viewIntent === "summit" || this.airportPoints
+        || !isInteriorLayer(this.selectedLayer(), this.mapPack?.route)) return null;
+    const enclosure = this.mapPack?.mapEnclosures?.enclosures?.find(entry => entry.segment === 4);
+    const center = enclosure?.interiorReference;
+    if (enclosure?.sourceRootName !== "VolcanoModel" || enclosure.sourceModelName !== "Pipe"
+        || enclosure.interiorReferenceSource !== "source-model-axis" || !Array.isArray(center)
+        || center.length !== 3 || !center.every(Number.isFinite)) return null;
+    return [center[0] - this.origin.x, (center[1] - this.origin.y) * this.heightScale, this.origin.z - center[2]];
+  }
+
+  syncKilnOrbitControls({ preserveView = false } = {}) {
+    // Item inspection owns its close-up target, including interrupted flights.
+    // Keep the original pan preference so returning to the chapter can lock
+    // the axis again without forgetting what to restore outside the Kiln.
+    if (this.mapLootFocus?.marker || this.mapLootFocus?.animation) {
+      if (this.kilnOrbitPan !== undefined) this.controls.enablePan = this.kilnOrbitPan;
+      return;
+    }
+    const axis = this.freeCamera?.mode === "orbit" && this.followTargetId == null ? this.kilnOrbitAxis() : null;
+    if (!axis) {
+      if (this.kilnOrbitPan !== undefined) {
+        this.controls.enablePan = this.kilnOrbitPan;
+        delete this.kilnOrbitPan;
+      }
+      return;
+    }
+    this.kilnOrbitPan ??= this.controls.enablePan;
+    this.controls.enablePan = false;
+    let y = this.controls.target.y;
+    if (preserveView) {
+      const direction = this.camera.getWorldDirection(new THREE.Vector3());
+      const horizontal = direction.x ** 2 + direction.z ** 2;
+      const t = horizontal > 1e-10 ? ((axis[0] - this.camera.position.x) * direction.x
+        + (axis[2] - this.camera.position.z) * direction.z) / horizontal : 0;
+      if (t > 0) y = this.camera.position.y + direction.y * t;
+    }
+    this.controls.target.set(axis[0], y, axis[2]);
+    this.camera.lookAt(this.controls.target);
+  }
+
   summitCameraBounds() {
     const peak = this.mapPack?.mapPeak;
     return this.useMap && this.viewIntent === "summit" && peak?.segment === this.activeSegment
@@ -2329,8 +2373,13 @@ export class TrailScene {
     // left. The boarding passage points left and the long hall stands upright.
     const direction = this.airportPoints ? [0, 1, -0.48] : top ? [0, 1, 0.000001] : chooseOverviewDirection(points, framing);
     if (this.airportPoints) framing.frame = { left: -0.97, right: 0.97, bottom: -0.85, top: 0.93 };
-    const fit = fitPerspectivePoints(points, { ...framing, direction });
+    let fit = fitPerspectivePoints(points, { ...framing, direction });
     if (!fit) return;
+    const axis = this.kilnOrbitAxis();
+    if (axis) {
+      fit = fitPerspectivePoints(points, { ...framing, direction, fixedTarget: [axis[0], fit.target[1], axis[2]] });
+      if (!fit) return;
+    }
     // A preset must not inherit the last drag's residual rotation or pan.
     const damping = this.controls.enableDamping;
     const autoRotate = this.controls.autoRotate;
@@ -2341,6 +2390,7 @@ export class TrailScene {
     this.camera.position.fromArray(fit.position);
     this.controls.target.fromArray(fit.target);
     this.camera.lookAt(this.controls.target);
+    this.syncKilnOrbitControls();
     // Leave room to zoom in and freely explore the retained outlying geometry.
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (const point of points) for (let axis = 0; axis < 3; axis++) {

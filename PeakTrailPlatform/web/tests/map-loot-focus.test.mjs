@@ -6,13 +6,14 @@ import { ReplayCamera } from "../src/replay-camera.js";
 import { MapLootFocus, chooseMapLootFocusPose } from "../src/map-loot-focus.js";
 import { lootTypeStyle } from "../src/map-loot-style.js";
 import { FollowTerrainQuery } from "../src/follow-terrain.js";
+import { isInteriorLayer } from "../src/camera-placement.js";
 
 const orbitSource = (await readFile(new URL("../../vendor/three/0.180.0/examples/jsm/controls/OrbitControls.js", import.meta.url), "utf8"))
   .replace(/^import\s+[\s\S]*?from\s+['"][^'"]+['"];\r?\n/gm, "").replace(/^export\s*\{[^}]*\};?\s*$/gm, "");
 const OrbitControls = new Function(...Object.keys(THREE), `${orbitSource}\nreturn OrbitControls;`)(...Object.values(THREE));
 const sceneSource = (await readFile(new URL("../src/scene.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "").replace("export class TrailScene", "class TrailScene");
-const TrailScene = new Function("THREE", "FollowTerrainQuery", `${sceneSource}\nreturn TrailScene;`)(THREE, FollowTerrainQuery);
+const TrailScene = new Function("THREE", "FollowTerrainQuery", "isInteriorLayer", `${sceneSource}\nreturn TrailScene;`)(THREE, FollowTerrainQuery, isInteriorLayer);
 
 class Surface extends EventTarget {
   emit(name, properties = {}) { const event = new Event(name, { cancelable: true }); Object.assign(event, properties); this.dispatchEvent(event); return event; }
@@ -70,6 +71,29 @@ test("close-up animates toward the actual anchor and returns the exact original 
   f.scene.restoreMapLootView(); f.finish(); assertPose(f, original);
   for (const [key, value] of Object.entries(config)) assert.equal(f.controls[key], value, key);
   assert.equal(f.scene.surveyPreset, "overview"); assert.equal(f.events.at(-1).active, false); assert.equal(f.selected.at(-1), null);
+});
+
+test("Kiln item close-ups retain their own target through drags and restore the native chapter axis afterward", t=>{
+  const f=fixture(t),{scene,controls,camera,focus}=f;
+  scene.useMap=true;scene.activeSegment=4;
+  scene.mapPack={layers:[{segment:4,name:"Volcano_Segment"}],mapEnclosures:{enclosures:[{
+    segment:4,sourceRootName:"VolcanoModel",sourceModelName:"Pipe",interiorReferenceSource:"source-model-axis",interiorReference:[0,880,2047],
+  }]}};
+  scene.syncKilnOrbitControls();assert.equal(controls.enablePan,false);
+  const axisTarget=controls.target.clone();
+  controls.addEventListener("start",()=>scene.syncKilnOrbitControls());
+  focus.focus(f.marker());assert.equal(controls.enablePan,true,"item inspection suspends the chapter pan restriction");
+  const flight=pose(f);scene.syncKilnOrbitControls();assertPose(f,flight);
+  f.finish();const itemTarget=controls.target.clone();assert.ok(itemTarget.distanceTo(axisTarget)>100);
+  f.canvas.emit("pointerdown",{pointerId:1,pointerType:"mouse",button:0,clientX:100,clientY:100});
+  f.canvas.emit("pointermove",{pointerId:1,pointerType:"mouse",button:0,clientX:180,clientY:130});
+  f.canvas.emit("pointerup",{pointerId:1,pointerType:"mouse",button:0});
+  for(let i=0;i<10;i++)controls.update();
+  assert.ok(controls.target.distanceTo(itemTarget)<1e-7,"dragging an item close-up never snaps to the central column");
+  const eye=camera.position.clone();scene.syncKilnOrbitControls();assert.ok(camera.position.equals(eye));
+  focus.restore();f.finish();
+  assert.ok(controls.target.distanceTo(axisTarget)<1e-7);assert.equal(controls.enablePan,false);
+  scene.activeSegment=3;scene.syncKilnOrbitControls();assert.equal(controls.enablePan,true,"the original pan preference survives inspection and return");
 });
 
 test("switching several markers and clicking the current one retains the first return point", t => {

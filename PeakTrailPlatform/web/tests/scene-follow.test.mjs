@@ -455,6 +455,28 @@ test("outside Kiln axis following cuts the near half while retaining inward-faci
   } finally { f.cleanup(); }
 });
 
+test("leaving Kiln follow returns orbit to the native axis without changing the eye or viewing direction", () => {
+  const f=fixture(),{scene}=f;
+  try {
+    scene.useMap=true;scene.activeSegment=4;scene.controls.enablePan=true;
+    scene.mapPack.layers[1].name="Volcano_Segment";
+    scene.mapPack.mapEnclosures={enclosures:[{segment:4,sourceRootName:"VolcanoModel",sourceModelName:"Pipe",
+      interiorReferenceSource:"source-model-axis",interiorReference:[0,0,0]}]};
+    scene.followRig=new SpectatorCamera({THREE,query:scene.followTerrain});
+    const p=f.player("inside",{segment:4});p.marker.position.set(25,80,0);
+    scene.setFollowTarget("inside");scene.updateFollowCamera(1/60);
+    const eye=scene.camera.position.clone(),direction=scene.camera.getWorldDirection(new THREE.Vector3());
+    scene.setFollowTarget(null);
+    assert.ok(scene.camera.position.equals(eye));
+    assert.ok(scene.camera.getWorldDirection(new THREE.Vector3()).distanceTo(direction)<1e-9,
+      "use the current viewing ray's intersection with the axis, rather than an arbitrary point eight metres away");
+    assert.equal(scene.controls.target.x,0);assert.equal(scene.controls.target.z,0);
+    assert.ok(scene.controls.target.y<80&&scene.controls.target.y>60);
+    assert.equal(scene.controls.enablePan,false);
+    scene.setFollowTarget("inside");assert.equal(scene.controls.enablePan,true,"follow does not inherit a disabled manual pan policy");
+  } finally {f.cleanup();}
+});
+
 test("Kiln peak supports stay hidden in summit and chapter views but restore in the previous chapter", () => {
   const f = fixture(), { scene } = f;
   try {

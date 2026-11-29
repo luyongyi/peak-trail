@@ -133,6 +133,7 @@ export class MapLootFocus {
     camera.near = start.near; camera.far = start.far; controls.target.copy(start.target);
     this.snapshot = original;
     this.marker = marker;
+    scene.syncKilnOrbitControls?.();
     scene.surveyPreset = null;
     ++scene.cameraSelectionRevision;
     this.flushControls();
@@ -231,6 +232,7 @@ export class MapLootFocus {
     freeCamera.euler?.setFromQuaternion(camera.quaternion, "YXZ");
     this.scene.surveyPreset = saved.surveyPreset;
     this.snapshot = null; this.marker = null;
+    this.scene.syncKilnOrbitControls?.({ preserveView: true });
     this.scene.mapLootOverlay?.setSelected?.(null);
     this.emit();
   }

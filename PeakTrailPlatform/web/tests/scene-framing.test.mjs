@@ -60,7 +60,7 @@ function fixture(t, { width = 1600, height = 900, heightScale = 2.5 } = {}) {
   controls.maxPolarAngle = Math.PI * 0.495;
   const scene = Object.create(TrailScene.prototype);
   const freeCamera = new ReplayCamera({ THREE, camera, controls, canvas,
-    onModeChange: () => { scene.surveyPreset = null; } });
+    onModeChange: () => { scene.surveyPreset = null; scene.syncKilnOrbitControls(); } });
   const sizing = [];
   Object.assign(scene, { canvas, camera, controls, freeCamera,
     renderer: { setDrawingBufferSize(width, height, pixelRatio) {
@@ -77,6 +77,7 @@ function fixture(t, { width = 1600, height = 900, heightScale = 2.5 } = {}) {
     mapPack: { layers: [{ segment: 0, biome: "Shore", name: "Shore_Segment",
       minX: 120, maxX: 400, minY: 170, maxY: 500, minZ: 400, maxZ: 1600 }] },
   });
+  controls.addEventListener("start", () => { scene.surveyPreset = null; scene.syncKilnOrbitControls(); });
   t.after(() => { freeCamera.dispose(); controls.dispose(); });
   return { scene, camera, controls, canvas, sizing };
 }
@@ -123,6 +124,58 @@ test("default and top presets fit height-scaled, origin-relative, Z-reflected bo
   const topPose = pose(scene);
   controls.update();
   assertPoseClose(pose(scene), topPose);
+});
+
+test("ordinary Kiln orbit and presets rotate about the authenticated Pipe axis while fitting the full chapter", t => {
+  const {scene,canvas,controls,camera}=fixture(t,{width:634,height:900,heightScale:1});
+  scene.activeSegment=4;
+  scene.mapPack.layers=[{segment:4,biome:"Volcano",name:"Volcano_Segment",minX:-80,maxX:100,minY:763,maxY:1233,minZ:1900,maxZ:2300}];
+  scene.mapPack.mapEnclosures={enclosures:[{segment:4,sourceRootName:"VolcanoModel",sourceModelName:"Pipe",
+    interiorReferenceSource:"source-model-axis",interiorReference:[0,884.69,2047]}]};
+  const axis=[-scene.origin.x,scene.origin.z-2047];
+  const checkAxis=()=>{assert.ok(Math.abs(controls.target.x-axis[0])<1e-7);assert.ok(Math.abs(controls.target.z-axis[1])<1e-7);};
+  const checkFit=()=>{
+    camera.updateMatrixWorld(true);
+    for(const p of scene.cameraFitPoints()){
+      const q=new THREE.Vector3().fromArray(p).project(camera);
+      assert.ok(Math.abs(q.x)<=1/1.02+1e-7 && Math.abs(q.y)<=1/1.02+1e-7,"the complete retained chapter fits");
+      assert.ok(q.z>-1&&q.z<1);
+    }
+  };
+  for(const preset of ["overview","top"]){scene.applySurveyPreset(preset);checkAxis();checkFit();}
+  scene.fitView();checkAxis();checkFit();assert.equal(controls.enablePan,false);
+  canvas.emit("pointerdown",{pointerId:1,pointerType:"mouse",button:0,clientX:100,clientY:100});
+  canvas.emit("pointermove",{pointerId:1,pointerType:"mouse",button:0,clientX:220,clientY:130});
+  canvas.emit("pointerup",{pointerId:1,pointerType:"mouse",button:0});
+  for(let i=0;i<100;i++)controls.update();checkAxis();camera.updateMatrixWorld(true);
+  for(const y of [763,1000,1233]){
+    const q=new THREE.Vector3(axis[0],y-scene.origin.y,axis[1]).project(camera);
+    assert.ok(Math.abs(q.x)<1e-7,"the central spine stays horizontally centered after a real OrbitControls drag");
+  }
+  const target=controls.target.clone();
+  canvas.emit("pointerdown",{pointerId:2,pointerType:"mouse",button:2,clientX:100,clientY:100});
+  canvas.emit("pointermove",{pointerId:2,pointerType:"mouse",button:2,clientX:230,clientY:150});
+  canvas.emit("pointerup",{pointerId:2,pointerType:"mouse",button:2});
+  for(let i=0;i<10;i++)controls.update();assert.ok(controls.target.equals(target),"pan cannot silently displace the axis");
+  scene.freeCamera.setMode("free");assert.equal(controls.enablePan,true);
+  camera.position.add(new THREE.Vector3(50,30,20));scene.freeCamera.syncFreeTarget();
+  const free=pose(scene);scene.syncKilnOrbitControls();assertPoseClose(pose(scene),free);
+  scene.freeCamera.setMode("orbit");checkAxis();assert.equal(controls.enablePan,false);
+  scene.viewIntent="summit";scene.applySurveyPreset("overview");assert.equal(controls.enablePan,true,"the explicit summit view retains its own framing");
+  scene.viewIntent=null;scene.applySurveyPreset("overview");checkAxis();
+  scene.activeSegment=0;scene.mapPack.layers[0].segment=0;scene.mapPack.layers[0].name="Shore_Segment";
+  scene.fitView();assert.equal(controls.enablePan,true,"leaving Kiln restores the previous pan policy");assertFramed(scene);
+});
+
+test("unverified Pipe references do not constrain survey pivots or pan, and prior disabled pan is restored", t=>{
+  const {scene,controls}=fixture(t);
+  scene.activeSegment=4;scene.mapPack.layers[0].segment=4;scene.mapPack.layers[0].name="Volcano_Segment";
+  const reference={segment:4,sourceRootName:"VolcanoModel",sourceModelName:"Pipe",interiorReferenceSource:"bounds-center",interiorReference:[0,880,2047]};
+  scene.mapPack.mapEnclosures={enclosures:[reference]};
+  scene.fitView();assertFramed(scene);assert.equal(controls.enablePan,true);
+  reference.interiorReferenceSource="source-model-axis";controls.enablePan=false;scene.fitView();
+  scene.activeSegment=3;scene.mapPack.layers[0].segment=3;scene.mapPack.layers[0].name="Caldera_Segment";scene.fitView();
+  assert.equal(controls.enablePan,false,"restore the original value rather than forcing pan on");
 });
 
 for (const name of ["Shore_Segment", "Temple_Segment", "Volcano_Segment"]) {

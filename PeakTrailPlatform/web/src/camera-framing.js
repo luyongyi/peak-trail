@@ -182,13 +182,15 @@ function projectedCenter(points, axis, distance, min, max, center = 0) {
 export function fitPerspectivePoints(points, {
   aspect = 1, fov = 38, direction = [0.52, 0.85, 0.62], up = [0, 1, 0],
   padding = 1.14, minDistance = 25, frame = { left: -1, right: 1, bottom: -1, top: 1 },
+  fixedTarget,
 } = {}) {
   if (!Array.isArray(points) || !points.length || !points.every(validPoint)
     || !validPoint(direction) || !validPoint(up)
     || !Number.isFinite(aspect) || aspect <= 0
     || !Number.isFinite(fov) || fov <= 0 || fov >= 180
     || !Number.isFinite(padding) || padding < 1
-    || !Number.isFinite(minDistance) || minDistance < 0) return null;
+    || !Number.isFinite(minDistance) || minDistance < 0
+    || fixedTarget !== undefined && !validPoint(fixedTarget)) return null;
   if (!frame || typeof frame !== "object" || Array.isArray(frame)
     || ![frame.left, frame.right, frame.bottom, frame.top].every(Number.isFinite)
     || frame.left < -1 || frame.left >= frame.right || frame.right > 1
@@ -217,7 +219,10 @@ export function fitPerspectivePoints(points, {
       worldMax[axis] = Math.max(worldMax[axis], point[axis]);
     }
   }
-  const center = worldMin.map((value, axis) => value / 2 + worldMax[axis] / 2);
+  // A native orbit axis is a presentation constraint, not the silhouette's
+  // projected centre. Fit every point by changing distance, never that pivot.
+  if (fixedTarget && !(left < 0 && rightEdge > 0 && bottom < 0 && top > 0)) return null;
+  const center = fixedTarget ? fixedTarget.slice(0, 3) : worldMin.map((value, axis) => value / 2 + worldMax[axis] / 2);
   const local = points.map((point) => {
     const relative = center.map((value, axis) => point[axis] - value);
     return [dot(relative, right), dot(relative, cameraUp), dot(relative, back)];
@@ -240,13 +245,19 @@ export function fitPerspectivePoints(points, {
   // For depth d-z, each axis permits an interval of lateral camera positions.
   // Its lower and upper limits meet at this minimum feasible distance.
   const depthMargin = Math.max(0.1, Math.abs(max[2]) * 1e-10);
-  const distance = Math.max(minDistance, max[2] + depthMargin,
+  let required = Math.max(minDistance, max[2] + depthMargin);
+  if (fixedTarget) {
+    for (const [x, y, z] of local) required = Math.max(required,
+      z + x / (rightEdge * tanH), z + x / (left * tanH),
+      z + y / (top * tanV), z + y / (bottom * tanV));
+  } else required = Math.max(required,
     (horizontalLower - horizontalUpper) / ((rightEdge - left) * tanH),
-    (verticalLower - verticalUpper) / ((top - bottom) * tanV)) * (1 + 1e-12);
+    (verticalLower - verticalUpper) / ((top - bottom) * tanV));
+  const distance = required * (1 + 1e-12);
   if (!Number.isFinite(distance)) return null;
 
-  const shiftX = projectedCenter(local, 0, distance, min[0], max[0], midpointX * padding * tanH);
-  const shiftY = projectedCenter(local, 1, distance, min[1], max[1], midpointY * padding * tanV);
+  const shiftX = fixedTarget ? 0 : projectedCenter(local, 0, distance, min[0], max[0], midpointX * padding * tanH);
+  const shiftY = fixedTarget ? 0 : projectedCenter(local, 1, distance, min[1], max[1], midpointY * padding * tanV);
   const target = center.map((value, axis) => value + right[axis] * shiftX + cameraUp[axis] * shiftY);
   const position = target.map((value, axis) => value + back[axis] * distance);
   const near = Math.max(0.01, (distance - max[2]) * 0.25);
