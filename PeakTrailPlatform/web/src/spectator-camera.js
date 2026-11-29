@@ -331,8 +331,7 @@ export class SpectatorCamera {
   // The caller opts in only for the verified native Pipe axis. This track is
   // independent of wall collisions: foreground objects are handled by the
   // renderer rather than shortening the camera boom or choosing another side.
-  updateAxis(anchor, deltaSeconds, options) {
-    const dt = clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, .05);
+  updateAxis(anchor, _deltaSeconds, options) {
     const center = options.axisFollow.center;
     const changedAxis = !this.axisReferenceReady || center.some((value, index) => value !== this.axisCenter.getComponent(index));
     const jumped = this.initialized && (options.discontinuity || this.previous.distanceTo(anchor) > 25);
@@ -344,36 +343,40 @@ export class SpectatorCamera {
     else if (radialDistance <= AXIS_DIRECTION_LEAVE) this.axisDirectionKnown = false;
     else if (radialDistance >= AXIS_DIRECTION_ENTER) this.axisDirectionKnown = true;
 
-    const radialAngle = Math.atan2(-dx, -dz);
+    const radialAngle = Math.atan2(dx, dz);
     if (first) {
       const eye = options.cameraPosition;
       const eyeValid = eye && [eye.x, eye.z].every(Number.isFinite)
-        && Math.hypot(eye.x - center[0], eye.z - center[2]) >= AXIS_DIRECTION_LEAVE;
+        && Math.hypot(eye.x - anchor.x, eye.z - anchor.z) >= AXIS_DIRECTION_LEAVE;
       // The axis itself has no radial bearing. Retain the current view when
       // possible instead of letting centimetre noise pick opposite directions.
       this.axisAzimuth = this.axisDirectionKnown ? radialAngle : eyeValid
-        ? Math.atan2(eye.x - center[0], eye.z - center[2])
+        ? Math.atan2(eye.x - anchor.x, eye.z - anchor.z)
         : !changedAxis && wasInitialized ? this.axisAzimuth : Number.isFinite(options.azimuth) ? options.azimuth : 0;
-    } else if (this.axisDirectionKnown && dt > 0) {
-      const turn = angleDelta(radialAngle, this.axisAzimuth) * (1 - Math.exp(-dt * 3.5));
-      this.axisAzimuth += clamp(turn, -dt * 1.5, dt * 1.5);
+    } else if (this.axisDirectionKnown) {
+      // The marker is already interpolated. Additional angular damping would
+      // make the camera look past the pillar as the player rounds it. Unwrap
+      // the bearing only, keeping camera -> player -> axis aligned in XZ.
+      this.axisAzimuth += angleDelta(radialAngle, this.axisAzimuth);
     }
 
     const requested = Number(options.distance);
-    const distanceParameter = clamp(Number.isFinite(requested) && requested > 0 ? requested : 36,
+    const distance = clamp(Number.isFinite(requested) && requested > 0 ? requested : 36,
       FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE);
-    // distance remains the UI zoom parameter, not the eye-to-player length:
-    // 36 gives a 12 m orbit and 18 m elevation, rather than a distant 36 m ring.
-    const orbitRadius = distanceParameter / 3, elevation = distanceParameter * .5;
-    this.position.set(center[0] + Math.sin(this.axisAzimuth) * orbitRadius,
-      anchor.y + elevation, center[2] + Math.cos(this.axisAzimuth) * orbitRadius);
+    // Stay outside the player and look inward towards the central pillar.
+    // The eye-to-player distance is stable even where the climbing route's
+    // radius changes; only the camera's orbit radius around the axis changes.
+    const horizontal = Math.sqrt(.75) * distance, elevation = distance * .5;
+    this.position.set(anchor.x + Math.sin(this.axisAzimuth) * horizontal,
+      anchor.y + elevation, anchor.z + Math.cos(this.axisAzimuth) * horizontal);
+    const orbitRadius = Math.hypot(this.position.x - center[0], this.position.z - center[2]);
     this.look.copy(anchor); this.previous.copy(anchor); this.anchor.copy(anchor);
     this.initialized = true;
     const offsetX = this.position.x - anchor.x, offsetZ = this.position.z - anchor.z;
     this.azimuth = Math.atan2(offsetX, offsetZ);
     this.pitch = Math.atan2(elevation, Math.hypot(offsetX, offsetZ));
     return { position: this.position, target: this.look, distance: this.position.distanceTo(anchor),
-      desiredDistance: distanceParameter, orbitRadius, axisAzimuth: this.axisAzimuth,
+      desiredDistance: distance, orbitRadius, axisAzimuth: this.axisAzimuth,
       constrained: false, relocated: wasInitialized && (changedAxis || jumped), geometryDerived: false,
       azimuth: this.azimuth, pitch: this.pitch, mode: "axis", axisDirectionKnown: this.axisDirectionKnown };
   }

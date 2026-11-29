@@ -4,12 +4,12 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import * as THREE from "../../vendor/three/0.180.0/build/three.module.js";
 import { ReplayCamera } from "../src/replay-camera.js";
-import { createSectionPlane, orientSectionPlane } from "../src/section-plane.js";
+import { createSectionPlane, orientSectionPlane, cutsSectionPoint } from "../src/section-plane.js";
 import { chooseOverviewDirection, fitPerspectivePoints } from "../src/camera-framing.js";
 import { chooseRecordedInteriorPose, isInteriorLayer } from "../src/camera-placement.js";
 import { latestLifeEventBefore, MARKER_LIFE_EVENT_TYPES } from "../src/protocol.js";
 import { pointInBounds, markerInDisplayBounds } from "../src/trail-spatial.js";
-import { FOLLOW_DISTANCE, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE, FOLLOW_INTERIOR_DISTANCE, FOLLOW_INTERIOR_MIN_DISTANCE, FOLLOW_INTERIOR_MAX_DISTANCE } from "../src/spectator-camera.js";
+import { SpectatorCamera, FOLLOW_DISTANCE, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE, FOLLOW_INTERIOR_DISTANCE, FOLLOW_INTERIOR_MIN_DISTANCE, FOLLOW_INTERIOR_MAX_DISTANCE } from "../src/spectator-camera.js";
 import { followLayerAtPosition } from "../src/map-enclosures.js";
 import { fitSurveyCamera } from "../src/survey-camera-fit.js";
 
@@ -411,6 +411,47 @@ test("Kiln follow uses its authenticated model axis with the same origin and hei
     assert.equal(scene.followViewContext().axisFollow, null, "bounding-box centres are never substituted for the native axis");
     entry.interiorReferenceSource = "source-model-axis"; entry.interiorReference[0] = NaN;
     assert.equal(scene.followViewContext().axisFollow, null);
+  } finally { f.cleanup(); }
+});
+
+test("outside Kiln axis following cuts the near half while retaining inward-facing far walls and the contact patch", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    scene.activeSegment = 4;
+    scene.mapPack.layers[1].name = "Volcano_Segment";
+    scene.mapPack.mapEnclosures = { enclosures: [{ segment: 4, sourceRootName: "VolcanoModel", sourceModelName: "Pipe",
+      interiorReferenceSource: "source-model-axis", interiorReference: [0,0,0] }] };
+    scene.facadeState = { available: true, visible: false };
+    scene.trace.manifest.positionAuthority = "photon-character-hip";
+    scene.followOcclusion = { value: new THREE.Vector4() };
+    scene.followRig = new SpectatorCamera({ THREE, query: scene.followTerrain });
+    const player = f.player("inside", { segment: 4 });
+    player.marker.position.set(25,80,0);
+    let checked = 0;
+    const verify = section => {
+      assert.equal(section.keepContactWall, false);
+      assert.equal(section.footing.value.w, 3, "keep the local contact exception enabled");
+      assert.ok(section.value.x > .999 && Math.abs(section.value.y) < .001);
+      assert.equal(cutsSectionPoint(section, new THREE.Vector3(-25,80,0), new THREE.Vector3(1,0,0)), false,
+        "the far inner wall faces this camera and remains visible");
+      assert.equal(cutsSectionPoint(section, new THREE.Vector3(25,90,0), new THREE.Vector3(-1,0,0)), true,
+        "the near wall is removed beyond the small contact patch");
+      assert.equal(cutsSectionPoint(section, new THREE.Vector3(24.8,79.9,0), new THREE.Vector3(-1,0,0)), false,
+        "the player's immediate supporting face is retained");
+    };
+    scene.followOcclusionModules = { setRoots() {}, reset() {}, update({ section }) { verify(section); checked++; return 0; } };
+    scene.setFollowTarget("inside"); scene.updateFollowCamera(1/60);
+    assert.ok(scene.camera.position.x > player.marker.position.x, "the camera sits outside the player, facing the axis");
+    assert.ok(checked > 0, "occlusion queries receive the same corrected cut");
+    scene.updateSectionPlane(); verify(scene.sectionPlane);
+
+    // Leaving Pipe restores the established contact-wall policy for other
+    // automatic interior views instead of leaking the Kiln-specific choice.
+    scene.mapPack.layers[1].name = "Temple_Segment";
+    scene.mapPack.mapEnclosures.enclosures[0].sourceModelName = "Temple Structure Outer";
+    scene.followOcclusionModules = { setRoots() {}, reset() {}, update() { return 0; } };
+    scene.updateFollowCamera(1/60);
+    assert.equal(scene.sectionPlane.keepContactWall, true);
   } finally { f.cleanup(); }
 });
 

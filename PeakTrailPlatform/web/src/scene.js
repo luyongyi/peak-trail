@@ -1469,7 +1469,11 @@ export class TrailScene {
     const section = context.openFacade ? this.sectionPlane : null;
     if (section) {
       section.footing.value.set(this.followAnchor.x, this.followAnchor.y + 0.15, this.followAnchor.z, 3);
-      section.keepContactWall = !manual;
+      // Pipe's native faces point into the shaft. An outside axis orbit must
+      // remove the near half and retain the visible far wall; reflecting this
+      // cut toward the contact wall would retain only back-facing surfaces.
+      // The small footing patch still preserves the player's contact below.
+      section.keepContactWall = !manual && !context.axisFollow;
     }
     const result = this.followRig.update(this.followAnchor, deltaSeconds, {
       cameraPosition: this.camera.position, distance: this.followDistance,
