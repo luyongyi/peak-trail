@@ -13,6 +13,7 @@ import { sectionMaterial } from "./section-material.js";
 import { applySectionModuleMask } from "./section-module.js";
 import { applyFollowOcclusion, prepareFollowOcclusionMesh } from "./follow-occlusion.js";
 import { isInteriorLayer } from "./camera-placement.js";
+import { kilnPeakSupports, partitionKilnPeakSupport } from "./kiln-peak-support.js";
 
 function assertEmbeddedGlb(bytes) {
   const view = new DataView(bytes);
@@ -397,12 +398,19 @@ function* buildStaticMeshes(scene, gameBuildId, shadowOnlyNodes = new Set(), ass
       const campfire = context.campfire?.matches(nodeIndex, instanceIndex) === true;
       if (context.campOnly && !campfire) return;
       const transform = positiveInstanceTransform(worldMatrix.elements);
-      for (const part of parts) {
-        const role = part.passage ? "passage" : part.core ? "core" : part.exterior ? "exterior" : "object";
-        const material = part.passage ? coreMaterial : part.core ? sectionCoreMaterial : drawMaterial;
+      const sourceParts = context.kilnPeakSupports?.matches(nodeIndex, worldMatrix)
+        ? partitionKilnPeakSupport(THREE, geometry, worldMatrix, context.kilnPeakSupports.cutY) : parts;
+      for (const part of sourceParts) {
+        const role = part.kilnPeakSupport ? "peak-support" : part.kilnPeakCollar ? "peak-collar"
+          : part.passage ? "passage" : part.core ? "core" : part.exterior ? "exterior" : "object";
+        // Summit support is controlled by chapter visibility, not by the
+        // rotating half-section plane. Keep the retained collar complete.
+        const material = part.kilnPeakSupport || part.kilnPeakCollar ? object.material
+          : part.passage ? coreMaterial : part.core ? sectionCoreMaterial : drawMaterial;
         const materialKey = Array.isArray(material) ? material.map(item => item.uuid).join(":") : material.uuid;
-        const key = `${part.geometry.uuid}:${materialKey}:${transform.reflected}:${campfire}:${part.exterior === true}:${followModules ? role : ""}`;
+        const key = `${part.geometry.uuid}:${materialKey}:${transform.reflected}:${campfire}:${part.exterior === true}:${role}`;
         if (!batches.has(key)) batches.set(key, { geometry: part.geometry, material, exterior: part.exterior,
+          kilnPeakSupport: part.kilnPeakSupport, kilnPeakCollar: part.kilnPeakCollar,
           reflected: transform.reflected, campfire, matrices: [], mines: [],
           followModules: followModules ? [] : null, followOcclusionProtected: Boolean(followModules && part.passage) });
         const batch = batches.get(key);
@@ -443,6 +451,11 @@ function* buildStaticMeshes(scene, gameBuildId, shadowOnlyNodes = new Set(), ass
   for (const batch of batches.values()) {
     const mesh = new THREE.InstancedMesh(batch.geometry, batch.material, batch.matrices.length);
     if (batch.campfire) mesh.userData.nativeCampfire = true;
+    if (batch.kilnPeakSupport) {
+      mesh.userData.kilnPeakSupport = true;
+      mesh.userData.kilnOuterSkin = true;
+    }
+    if (batch.kilnPeakCollar) mesh.userData.kilnPeakCollar = true;
     if (batch.exterior) {
       mesh.userData.exteriorFacade = true;
       if (context.facade?.kilnOuterSkin) mesh.userData.kilnOuterSkin = true;
@@ -598,12 +611,13 @@ export async function loadGameGeometry(layer, signal, gameBuildId, context = {})
   await yieldGeometryTask(signal);
   preserveAffineMatrices(gltf);
   const document = gltf.parser.json, facade = sourceFacade(layer, gameBuildId, document);
+  const peakSupports = !context.campOnly ? kilnPeakSupports(layer, gameBuildId, document) : null;
   const terminalSection = context.sectionPlane && !context.campOnly && auditedFinaleBuilds.has(String(gameBuildId))
     && layer.segment === 4 && (facade || (layer === context.chapterLayer && isInteriorLayer(layer, context.route)));
   const sectionMeshNames = terminalSection ? document.nodes?.map(node => document.meshes?.[node.mesh]?.name) : null;
   const root = await batchStaticMeshesAsync(gltf.scene, gameBuildId,
     shadowOnlyNodeIndices(gameBuildId, digest), gltf.parser.associations,
-    { ...context, geometryLayer: layer, facade, sectionMeshNames }, signal);
+    { ...context, geometryLayer: layer, facade, sectionMeshNames, kilnPeakSupports: peakSupports }, signal);
   reportGeometryProgress(progress, "ready");
   return root;
 }

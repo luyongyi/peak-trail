@@ -12,6 +12,7 @@ export const FOLLOW_INTERIOR_MAX_DISTANCE = 28;
 const TAU = Math.PI * 2;
 const INTERIOR_CONE = Math.PI * 5 / 12;
 const FOLLOW_DOWN_ANGLE = 0.6;
+const AXIS_DIRECTION_ENTER = 4, AXIS_DIRECTION_LEAVE = 2;
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
@@ -32,6 +33,10 @@ export class SpectatorCamera {
     this.interiorCenter = new THREE.Vector3();
     this.interiorReferenceReady = false;
     this.interiorSideKnown = false;
+    this.axisCenter = new THREE.Vector3();
+    this.axisReferenceReady = false;
+    this.axisDirectionKnown = false;
+    this.axisAzimuth = 0;
   }
 
   // Centre visibility alone can select a long, narrow slot between two rocks.
@@ -54,7 +59,10 @@ export class SpectatorCamera {
   }
 
   invalidate() { this.probeIn = 0; }
-  reset() { this.initialized = false; this.probeIn = 0; this.solution = null; }
+  reset() {
+    this.initialized = false; this.probeIn = 0; this.solution = null;
+    this.axisReferenceReady = false; this.axisDirectionKnown = false;
+  }
 
   directionAt(azimuth, pitch, out = this.direction) {
     const c = Math.cos(pitch);
@@ -320,11 +328,64 @@ export class SpectatorCamera {
       mode: interior ? "interior" : "exterior" };
   }
 
+  // The caller opts in only for the verified native Pipe axis. This track is
+  // independent of wall collisions: foreground objects are handled by the
+  // renderer rather than shortening the camera boom or choosing another side.
+  updateAxis(anchor, deltaSeconds, options) {
+    const dt = clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, .05);
+    const center = options.axisFollow.center;
+    const changedAxis = !this.axisReferenceReady || center.some((value, index) => value !== this.axisCenter.getComponent(index));
+    const jumped = this.initialized && (options.discontinuity || this.previous.distanceTo(anchor) > 25);
+    const first = !this.initialized || changedAxis || jumped;
+    const wasInitialized = this.initialized;
+    this.axisCenter.fromArray(center); this.axisReferenceReady = true;
+    const dx = anchor.x - center[0], dz = anchor.z - center[2], radialDistance = Math.hypot(dx, dz);
+    if (first) this.axisDirectionKnown = radialDistance >= AXIS_DIRECTION_ENTER;
+    else if (radialDistance <= AXIS_DIRECTION_LEAVE) this.axisDirectionKnown = false;
+    else if (radialDistance >= AXIS_DIRECTION_ENTER) this.axisDirectionKnown = true;
+
+    const radialAngle = Math.atan2(-dx, -dz);
+    if (first) {
+      const eye = options.cameraPosition;
+      const eyeValid = eye && [eye.x, eye.z].every(Number.isFinite)
+        && Math.hypot(eye.x - center[0], eye.z - center[2]) >= AXIS_DIRECTION_LEAVE;
+      // The axis itself has no radial bearing. Retain the current view when
+      // possible instead of letting centimetre noise pick opposite directions.
+      this.axisAzimuth = this.axisDirectionKnown ? radialAngle : eyeValid
+        ? Math.atan2(eye.x - center[0], eye.z - center[2])
+        : !changedAxis && wasInitialized ? this.axisAzimuth : Number.isFinite(options.azimuth) ? options.azimuth : 0;
+    } else if (this.axisDirectionKnown && dt > 0) {
+      const turn = angleDelta(radialAngle, this.axisAzimuth) * (1 - Math.exp(-dt * 3.5));
+      this.axisAzimuth += clamp(turn, -dt * 1.5, dt * 1.5);
+    }
+
+    const requested = Number(options.distance);
+    const distanceParameter = clamp(Number.isFinite(requested) && requested > 0 ? requested : 36,
+      FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE);
+    // distance remains the UI zoom parameter, not the eye-to-player length:
+    // 36 gives a 12 m orbit and 18 m elevation, rather than a distant 36 m ring.
+    const orbitRadius = distanceParameter / 3, elevation = distanceParameter * .5;
+    this.position.set(center[0] + Math.sin(this.axisAzimuth) * orbitRadius,
+      anchor.y + elevation, center[2] + Math.cos(this.axisAzimuth) * orbitRadius);
+    this.look.copy(anchor); this.previous.copy(anchor); this.anchor.copy(anchor);
+    this.initialized = true;
+    const offsetX = this.position.x - anchor.x, offsetZ = this.position.z - anchor.z;
+    this.azimuth = Math.atan2(offsetX, offsetZ);
+    this.pitch = Math.atan2(elevation, Math.hypot(offsetX, offsetZ));
+    return { position: this.position, target: this.look, distance: this.position.distanceTo(anchor),
+      desiredDistance: distanceParameter, orbitRadius, axisAzimuth: this.axisAzimuth,
+      constrained: false, relocated: wasInitialized && (changedAxis || jumped), geometryDerived: false,
+      azimuth: this.azimuth, pitch: this.pitch, mode: "axis", axisDirectionKnown: this.axisDirectionKnown };
+  }
+
   update(anchor, deltaSeconds, options = {}) {
     if (!anchor || ![anchor.x, anchor.y, anchor.z].every(Number.isFinite)) return null;
+    const axisCenter = options.axisFollow?.center;
+    const axisFollow = Array.isArray(axisCenter) && axisCenter.length === 3 && axisCenter.every(Number.isFinite);
     const mode = options.interior ? "interior" : "exterior";
-    const cameraMode = options.fixedFollow ? `fixed-${mode}` : mode;
+    const cameraMode = axisFollow ? "axis" : options.fixedFollow ? `fixed-${mode}` : mode;
     if (cameraMode !== this.mode) { this.reset(); this.mode = cameraMode; }
+    if (axisFollow) return this.updateAxis(anchor, deltaSeconds, options);
     if (options.fixedFollow) return this.updateFixed(anchor, options);
     if (mode === "interior") return this.updateInterior(anchor, deltaSeconds, options);
     const dt = clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.05);

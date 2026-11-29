@@ -98,6 +98,112 @@ test("navigation keeps the same axis in enclosures, after seeks and during zoom"
   }
 });
 
+test("verified axis follow orbits opposite the player, rises with them and never queries collisions", () => {
+  const query = { calls: 0, cast() { this.calls++; throw new Error("axis follow must not shorten around a wall"); } };
+  const rig = new SpectatorCamera({ THREE, query });
+  const center = [20, 880, -2047], anchor = v(60, 900, -2047);
+  const options = { axisFollow: { center }, fixedFollow: true, interior: true, manual: true, distance: 36 };
+  let shot = rig.update(anchor, 1 / 60, options);
+  assert.equal(shot.mode, "axis"); assert.equal(shot.orbitRadius, 12);
+  assert.ok(shot.position.distanceTo(v(8, 918, -2047)) < 1e-9);
+  assert.ok(Math.abs(shot.distance - Math.hypot(52, 18)) < 1e-9);
+  assert.equal(shot.desiredDistance, 36);
+  assert.ok(shot.target.equals(anchor)); assert.equal(shot.geometryDerived, false); assert.equal(shot.constrained, false);
+  for (let i = 1; i <= 120; i++) {
+    const angle = i / 120 * .4;
+    anchor.set(center[0] + Math.cos(angle) * 40, 900 + i / 4, center[2] + Math.sin(angle) * 40);
+    shot = rig.update(anchor, 1 / 60, options);
+    const cameraRadial = v(shot.position.x - center[0], 0, shot.position.z - center[2]);
+    const playerRadial = v(anchor.x - center[0], 0, anchor.z - center[2]);
+    assert.ok(Math.abs(cameraRadial.length() - 12) < 1e-9, "the orbit is centred on the source axis, not the moving player");
+    assert.ok(cameraRadial.dot(playerRadial) < 0, "view crosses the inner side towards the player's wall");
+    assert.equal(shot.position.y, anchor.y + 18);
+    assert.ok(shot.target.equals(anchor));
+  }
+  assert.equal(query.calls, 0);
+});
+
+test("axis angular smoothing takes the short path across plus/minus pi", () => {
+  const rig = new SpectatorCamera({ THREE, query: planes([]) }), options = { axisFollow: { center: [0, 0, 0] }, distance: 36 };
+  const atCameraAngle = angle => v(-40 * Math.sin(angle), 100, -40 * Math.cos(angle));
+  const first = rig.update(atCameraAngle(Math.PI - .02), 1 / 60, options);
+  const angle = first.axisAzimuth, previous = first.position.clone();
+  const second = rig.update(atCameraAngle(-Math.PI + .02), 1 / 60, options);
+  assert.ok(second.axisAzimuth > angle && second.axisAzimuth - angle < .01);
+  assert.ok(second.position.distanceTo(previous) < .12);
+  const settled = settle(rig, atCameraAngle(-Math.PI + .02), options, 180);
+  assert.ok(Math.abs(Math.atan2(Math.sin(settled.axisAzimuth + Math.PI - .02),
+    Math.cos(settled.axisAzimuth + Math.PI - .02))) < 1e-5);
+});
+
+test("near-axis hysteresis holds the last bearing through noise and reacquires without a 180-degree flip", () => {
+  const rig = new SpectatorCamera({ THREE, query: planes([]) }), options = { axisFollow: { center: [0, 0, 0] }, distance: 36 };
+  rig.update(v(5, 20, 0), 1 / 60, options);
+  const near = rig.update(v(1, 21, 0), 1 / 60, options), held = near.axisAzimuth;
+  assert.equal(near.axisDirectionKnown, false);
+  for (const point of [v(-.01, 22, .01), v(.01, 23, -.01), v(-3, 24, 0), v(0, 25, 0), v(-3.9, 26, 0)]) {
+    const shot = rig.update(point, 1 / 60, options);
+    assert.equal(shot.axisAzimuth, held); assert.equal(shot.axisDirectionKnown, false);
+    assert.equal(shot.position.y, point.y + 18);
+  }
+  const release = rig.update(v(-4.1, 27, 0), 1 / 60, options);
+  assert.equal(release.axisDirectionKnown, true);
+  assert.ok(Math.abs(release.axisAzimuth - held) <= 1.5 / 60 + 1e-10);
+  const insideBand = rig.update(v(-3, 27, 0), 1 / 60, options);
+  assert.equal(insideBand.axisDirectionKnown, true, "re-entry threshold differs from the hold threshold");
+});
+
+test("starting at the axis preserves a supplied eye bearing and zoom changes only the presentation orbit", () => {
+  const rig = new SpectatorCamera({ THREE, query: planes([]) });
+  const options = { axisFollow: { center: [10, 40, -20] }, cameraPosition: v(20, 80, -20), distance: 36 };
+  const first = rig.update(v(10, 50, -20), 1 / 60, options);
+  assert.ok(first.position.distanceTo(v(22, 68, -20)) < 1e-9);
+  const angle = first.axisAzimuth;
+  const zoomed = rig.update(v(10, 50, -20), 1 / 60, { ...options, distance: 18 });
+  assert.equal(zoomed.orbitRadius, 6); assert.equal(zoomed.position.y, 59);
+  assert.equal(zoomed.axisAzimuth, angle); assert.ok(zoomed.target.equals(v(10, 50, -20)));
+});
+
+test("axis teleports, explicit seeks, changed centres and mode transitions reset the orbit immediately", () => {
+  const rig = new SpectatorCamera({ THREE, query: planes([]) });
+  const options = { axisFollow: { center: [0, 0, 0] }, distance: 36, fixedFollow: true };
+  rig.update(v(40, 100, 0), 1 / 60, options);
+  const jumped = rig.update(v(-40, 200, 0), 1 / 60, options);
+  assert.ok(jumped.position.distanceTo(v(12, 218, 0)) < 1e-9); assert.equal(jumped.relocated, true);
+  const seek = rig.update(v(-40, 200, 5), 1 / 60, { ...options, discontinuity: true });
+  assert.ok(Math.abs(seek.axisAzimuth - Math.atan2(40, -5)) < 1e-9);
+  const changed = rig.update(v(-40, 200, 5), 1 / 60, { ...options, axisFollow: { center: [-50, 20, 5] } });
+  assert.ok(changed.position.distanceTo(v(-62, 218, 5)) < 1e-9);
+  assert.equal(changed.relocated, true);
+  const normal = rig.update(v(-40, 200, 5), 1 / 60, { fixedFollow: true, distance: 36 });
+  assert.equal(normal.mode, "exterior"); assert.equal(normal.position.x, -40);
+  assert.equal(rig.axisReferenceReady, false);
+  const returned = rig.update(v(0, 200, -40), 1 / 60, options);
+  assert.ok(returned.position.distanceTo(v(0, 218, 12)) < 1e-9);
+});
+
+test("axis damping is frame-rate independent and invalid deltas or references do not poison the pose", () => {
+  function run(hz) {
+    const rig = new SpectatorCamera({ THREE, query: planes([]) }), options = { axisFollow: { center: [0, 0, 0] }, distance: 36 };
+    rig.update(v(0, 50, -40), 1 / hz, options);
+    const target = v(-40 * Math.sin(.3), 50, -40 * Math.cos(.3));
+    for (let i = 0; i < hz; i++) rig.update(target, 1 / hz, options);
+    return { rig, options, target, position: rig.position.clone() };
+  }
+  const slow = run(30), fast = run(120);
+  assert.ok(slow.position.distanceTo(fast.position) < 1e-8);
+  const bearing = slow.rig.axisAzimuth;
+  for (const dt of [NaN, -2, 0]) {
+    const pose = slow.rig.update(v(-10, 51, -38), dt, slow.options);
+    assert.equal(pose.axisAzimuth, bearing);
+    assert.ok([...pose.position.toArray(), pose.distance, pose.pitch].every(Number.isFinite));
+  }
+  for (const center of [null, [], [0, NaN, 0], [0, 0], [0, 0, Infinity]]) {
+    const pose = slow.rig.update(v(1, 2, 3), 1 / 60, { fixedFollow: true, axisFollow: { center } });
+    assert.equal(pose.mode, "exterior"); assert.equal(pose.azimuth, 0);
+  }
+});
+
 test("enclosed interiors shorten a clear boom instead of forcing a distant camera outside walls", () => {
   const query = planes([["z", 10], ["z", -10], ["x", 12], ["x", -12], ["y", 5], ["y", -2]]);
   const rig = new SpectatorCamera({ THREE, query });

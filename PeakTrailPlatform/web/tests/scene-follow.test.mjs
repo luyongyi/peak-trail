@@ -377,6 +377,67 @@ test("overview follows a spatially unique interior player without inventing a ce
   } finally { f.cleanup(); }
 });
 
+test("Kiln follow uses its authenticated model axis with the same origin and height transform as players", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    scene.activeSegment = 4;
+    scene.origin.set(20, 100, 200);
+    scene.heightScale = 2;
+    scene.mapPack.layers[1].name = "Volcano_Segment";
+    scene.mapPack.mapEnclosures = { enclosures: [{ segment: 4, sourceRootName: "VolcanoModel", sourceModelName: "Pipe",
+      interiorReferenceSource: "source-model-axis", interiorReference: [40, 880, 2100] }] };
+    f.player("inside", { segment: 4 }); scene.setTime(1);
+    scene.facadeState = { available: true, visible: false };
+    scene.trace.manifest.positionAuthority = "photon-character-hip";
+    scene.setFollowTarget("inside"); scene.updateFollowCamera(1 / 60);
+    const request = f.rigCalls.at(-1).options;
+    assert.deepEqual(request.axisFollow, { center: [20, 1560, -1900] });
+    assert.equal(request.fixedFollow, true, "axis orbit takes priority within the rig for packet navigation");
+    assert.equal(request.interior, false, "legacy collision-constrained interior mode is not selected");
+    assert.equal(scene.followViewMode, "axis");
+    assert.equal(scene.followDistance, 36);
+    scene.facadeState.visible = true; scene.updateFollowCamera(1 / 60);
+    assert.deepEqual(f.rigCalls.at(-1).options.axisFollow, request.axisFollow, "changing the facade cannot change the authored camera axis");
+    assert.equal(scene.followDistance, 36);
+    scene.followUserOrbit = true; scene.updateFollowCamera(1 / 60);
+    assert.equal(f.rigCalls.at(-1).options.manual, false);
+    scene.activeSegment = 3;
+    assert.equal(scene.followViewContext().axisFollow, null, "the previous chapter keeps its normal following policy");
+    scene.activeSegment = 4;
+    const entry = scene.mapPack.mapEnclosures.enclosures[0];
+    entry.sourceModelName = "Other";
+    assert.equal(scene.followViewContext().axisFollow, null);
+    entry.sourceModelName = "Pipe"; entry.interiorReferenceSource = "bounds-center";
+    assert.equal(scene.followViewContext().axisFollow, null, "bounding-box centres are never substituted for the native axis");
+    entry.interiorReferenceSource = "source-model-axis"; entry.interiorReference[0] = NaN;
+    assert.equal(scene.followViewContext().axisFollow, null);
+  } finally { f.cleanup(); }
+});
+
+test("Kiln peak supports stay hidden in summit and chapter views but restore in the previous chapter", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    scene.useMap = true; scene.activeSegment = 4;
+    const group = scene.terrainRoot.children[1];
+    group.userData.loaded = true; group.userData.mapLayer.name = "Volcano_Segment";
+    scene.mapPack.mapEnclosures = { enclosures: [{ segment: 4, interiorReference: [0, 880, 2100] }] };
+    const support = new THREE.Object3D(), collar = new THREE.Object3D(), skin = new THREE.Object3D();
+    support.userData = { kilnOuterSkin: true, kilnPeakSupport: true };
+    collar.userData.kilnPeakCollar = true;
+    skin.userData = { kilnOuterSkin: true, exteriorFacade: true };
+    group.add(support, collar, skin);
+    scene.syncExteriorVisibility();
+    assert.equal(support.visible, false); assert.equal(collar.visible, true); assert.equal(skin.visible, false);
+    scene.viewIntent = "summit"; scene.syncExteriorVisibility();
+    assert.equal(support.visible, false); assert.equal(collar.visible, true);
+    scene.activeSegment = 3; scene.syncExteriorVisibility();
+    assert.equal(support.visible, true); assert.equal(collar.visible, true); assert.equal(skin.visible, true);
+    assert.equal(group.userData.kilnSkinHidden, false);
+    scene.activeSegment = 4; scene.viewIntent = "chapter"; scene.syncExteriorVisibility();
+    assert.equal(support.visible, false); assert.equal(collar.visible, true);
+  } finally { f.cleanup(); }
+});
+
 test("opening and restoring the facade changes follow geometry and distance while retaining the player and manual orbit", () => {
   const f = fixture(), { scene } = f;
   try {
@@ -449,11 +510,12 @@ test("touch pinch changes followed-camera distance and lifting a finger resumes 
   } finally { f.cleanup(); }
 });
 
-test("packet navigation keeps its axis during mouse and touch drags, with pinch zoom and a free camera", () => {
+for (const mode of ["packet", "axis"]) test(`${mode} navigation keeps its axis during mouse and touch drags, with pinch zoom and a free camera`, () => {
   const f = fixture(), { scene } = f;
   try {
-    scene.trace.manifest.positionAuthority = "photon-character-hip";
+    if (mode === "packet") scene.trace.manifest.positionAuthority = "photon-character-hip";
     f.player("p1"); scene.setTime(0); scene.setFollowTarget("p1"); scene.updateFollowCamera(1 / 60);
+    if (mode === "axis") scene.followViewMode = "axis";
     const { followAzimuth, followPitch, followDistance } = scene;
     const pointer = (pointerId, pointerType, clientX, clientY, isPrimary = true) => ({
       pointerId, pointerType, isPrimary, button: 0, clientX, clientY, preventDefault() {},

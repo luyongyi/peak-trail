@@ -1299,7 +1299,7 @@ export class TrailScene {
       this.updateFollowAnchor();
       const offset = this.followTmp.copy(this.camera.position).sub(this.followAnchor);
       const context = this.followViewContext();
-      this.followViewMode = context.interior ? "interior" : "exterior";
+      this.followViewMode = context.axisFollow ? "axis" : context.interior ? "interior" : "exterior";
       this.followDistance = this.followDefaultDistance = context.defaultDistance;
       this.followAzimuth = Math.atan2(offset.x, offset.z);
       this.followPitch = 0.22;
@@ -1414,12 +1414,19 @@ export class TrailScene {
       this.followAnchor.y / this.heightScale + this.origin.y, -this.followAnchor.z + this.origin.z];
     const layer = followLayerAtPosition(this.mapPack, this.activeSegment, point);
     const openFacade = this.facadeState?.available && !this.facadeState.visible && layer?.segment === this.activeSegment;
-    const interior = !openFacade && isInteriorLayer(layer, this.mapPack?.route);
-    const enclosure = interior ? this.mapPack?.mapEnclosures?.enclosures?.find(entry => entry.segment === layer.segment) : null;
+    const interiorLayer = isInteriorLayer(layer, this.mapPack?.route);
+    const enclosure = interiorLayer ? this.mapPack?.mapEnclosures?.enclosures?.find(entry => entry.segment === layer.segment) : null;
     const center = enclosure?.interiorReference;
-    const defaultDistance = openFacade ? OPEN_FINALE_FOLLOW_DISTANCE : interior ? FOLLOW_INTERIOR_DISTANCE : FOLLOW_DISTANCE;
-    return { layer, interior, openFacade, defaultDistance, interiorReference: center ? { center: [center[0] - this.origin.x,
-      (center[1] - this.origin.y) * this.heightScale, -(center[2] - this.origin.z)] } : null };
+    const interiorReference = Array.isArray(center) && center.length === 3 && center.every(Number.isFinite)
+      ? { center: [center[0] - this.origin.x, (center[1] - this.origin.y) * this.heightScale, this.origin.z - center[2]] } : null;
+    // The Kiln's authored Pipe axis remains fixed as the player climbs around
+    // it. Do not derive an orbit centre from map bounds or moving players.
+    const axisFollow = layer?.segment === 4 && this.activeSegment === 4 && interiorReference
+      && enclosure.sourceRootName === "VolcanoModel" && enclosure.sourceModelName === "Pipe"
+      && enclosure.interiorReferenceSource === "source-model-axis" ? interiorReference : null;
+    const interior = !axisFollow && !openFacade && interiorLayer;
+    const defaultDistance = axisFollow || openFacade ? OPEN_FINALE_FOLLOW_DISTANCE : interior ? FOLLOW_INTERIOR_DISTANCE : FOLLOW_DISTANCE;
+    return { layer, interior, openFacade, defaultDistance, interiorReference, axisFollow };
   }
 
   updateFollowCamera(deltaSeconds) {
@@ -1443,7 +1450,7 @@ export class TrailScene {
     const fixedFollow = this.isPacketNavigation;
     const terrain = this.currentTerrainQuery();
     const context = this.followViewContext();
-    const viewMode = context.interior ? "interior" : "exterior";
+    const viewMode = context.axisFollow ? "axis" : context.interior ? "interior" : "exterior";
     if (viewMode !== this.followViewMode || context.defaultDistance !== this.followDefaultDistance) {
       const keepZoom = this.facadeState?.available && this.followDistance !== this.followDefaultDistance;
       this.followViewMode = viewMode;
@@ -1456,7 +1463,7 @@ export class TrailScene {
       this.followRig.reset();
       this.emitFollowStatus();
     }
-    const manual = !fixedFollow && this.followUserOrbit;
+    const manual = !fixedFollow && !context.axisFollow && this.followUserOrbit;
     const climbAzimuth = !fixedFollow && !context.interior && context.layer?.segment >= 0 && context.layer.segment < 4
       && uphillLandmarkBuilds.has(String(this.mapPack?.gameBuildId)) ? 0 : null;
     const section = context.openFacade ? this.sectionPlane : null;
@@ -1468,6 +1475,7 @@ export class TrailScene {
       cameraPosition: this.camera.position, distance: this.followDistance,
       azimuth: this.followAzimuth, pitch: this.followPitch, manual, fixedFollow,
       climbAzimuth, interior: context.interior, interiorReference: context.interiorReference,
+      axisFollow: context.axisFollow,
       sectionPlane: section,
       discontinuity: this.followDiscontinuity,
     });
@@ -1481,7 +1489,7 @@ export class TrailScene {
       const subject = this.followOcclusion.value;
       subject.set(this.followAnchor.x, this.followAnchor.y, this.followAnchor.z, 1).applyMatrix4(this.camera.matrixWorldInverse);
       // Match the building cut used by this frame before finding whole objects.
-      if (fixedFollow && section) {
+      if ((fixedFollow || context.axisFollow) && section) {
         const back = result.position, target = result.target;
         orientSectionPlane(section, back.x - target.x, back.z - target.z, back);
       }
@@ -1567,7 +1575,7 @@ export class TrailScene {
     this.followPointer.y = event.clientY;
     if (!Number.isFinite(dx + dy)) return;
     event.preventDefault();
-    if (this.isPacketNavigation) return;
+    if (this.isPacketNavigation || this.followViewMode === "axis") return;
     this.followUserOrbit = true;
     this.followAzimuth -= dx * 0.006;
     this.followPitch = THREE.MathUtils.clamp(this.followPitch + dy * 0.005, -0.45, 1.3);
@@ -1992,16 +2000,19 @@ export class TrailScene {
     for (const group of this.terrainRoot.children) {
       const layer = group.userData.mapLayer;
       if (!group.userData.loaded || layer?.segment !== 4 || !isInteriorLayer(layer, this.mapPack?.route)) continue;
-      const selected = Boolean(this.useMap && this.activeSegment === layer.segment && this.viewIntent !== "summit" && center);
-      if (!selected && !group.userData.kilnSkinHidden) continue;
+      const current = Boolean(this.useMap && this.activeSegment === layer.segment && center);
+      const selected = current && this.viewIntent !== "summit";
+      if (!current && !group.userData.kilnSkinHidden) continue;
       group.userData.kilnSkinHidden = false;
       group.traverse(mesh => {
         if (selected && mesh.userData.exteriorFacade === true) available = true;
         if (mesh.userData.kilnOuterSkin !== true) return;
-        // The mountain is the exterior landmark viewed from Caldera. In the
-        // Kiln, full and section views both show the actual inside of the pipe.
-        mesh.visible = !selected;
-        if (selected) group.userData.kilnSkinHidden = true;
+        // Retain the complete landmark when viewed from Caldera. The summit's
+        // long external supports stay peeled in every active Kiln view; its
+        // source platform and short collar are separate retained geometry.
+        const hidden = mesh.userData.kilnPeakSupport === true ? current : selected;
+        mesh.visible = !hidden;
+        if (hidden) group.userData.kilnSkinHidden = true;
       });
     }
     if (available && this.sectionPlane) {

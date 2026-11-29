@@ -11,6 +11,7 @@ import { isExplosiveMineMaterial, recordedHiddenMineIndices } from "../src/mine-
 import { applyFollowOcclusion, prepareFollowOcclusionMesh } from "../src/follow-occlusion.js";
 import { sectionMaterial } from "../src/section-material.js";
 import { applySectionModuleMask } from "../src/section-module.js";
+import { kilnPeakSupports, partitionKilnPeakSupport } from "../src/kiln-peak-support.js";
 import { isInteriorLayer } from "../src/camera-placement.js";
 import { sha256Hex } from "../src/sha256.js";
 import { isProjectionProxyMaterial, shadowOnlyNodeIndices } from "../src/source-render-policy.js";
@@ -24,9 +25,9 @@ const waterSource = (await readFile(new URL("../src/source-water-material.js", i
   .replace(/^import .*;\r?\n/gm, "").replace(/^export (?=function )/gm, "");
 const applySourceWaterDepth = new Function("THREE", "supportsSourceEffect", `${waterSource}\nreturn applySourceWaterDepth;`)(THREE, supportsSourceEffect);
 const compile = (ports = {}) => new Function(
-  "THREE", "GLTFLoader", "MeshoptDecoder", "decodeGeometryBytes", "GEOMETRY_FORMATS", "positiveInstanceTransform", "getSourceEffectMaterial", "supportsSourceEffect", "isExplosiveMineMaterial", "recordedHiddenMineIndices", "sha256Hex", "fetch", "crypto", "isProjectionProxyMaterial", "shadowOnlyNodeIndices", "applySourceWaterDepth", "readGeometryResponse", "checkGeometryAbort", "reportGeometryProgress", "yieldGeometryTask", "applySharedTerrainMaterial", "sharedVerifiableTopBlend", "sectionMaterial", "applySectionModuleMask", "applyFollowOcclusion", "prepareFollowOcclusionMesh", "isInteriorLayer",
+  "THREE", "GLTFLoader", "MeshoptDecoder", "decodeGeometryBytes", "GEOMETRY_FORMATS", "positiveInstanceTransform", "getSourceEffectMaterial", "supportsSourceEffect", "isExplosiveMineMaterial", "recordedHiddenMineIndices", "sha256Hex", "fetch", "crypto", "isProjectionProxyMaterial", "shadowOnlyNodeIndices", "applySourceWaterDepth", "readGeometryResponse", "checkGeometryAbort", "reportGeometryProgress", "yieldGeometryTask", "applySharedTerrainMaterial", "sharedVerifiableTopBlend", "sectionMaterial", "applySectionModuleMask", "applyFollowOcclusion", "prepareFollowOcclusionMesh", "isInteriorLayer", "kilnPeakSupports", "partitionKilnPeakSupport",
   `${source}\nreturn { loadGameGeometry, batchStaticMeshes, sourceFacade, updateRecordedMineVisibility, updateMapFogSurfaceVisibility, verifiableTopBlend };`,
-)(THREE, ports.GLTFLoader, {}, ports.decode || decodeGeometryBytes, GEOMETRY_FORMATS, positiveInstanceTransform, getSourceEffectMaterial, supportsSourceEffect, isExplosiveMineMaterial, recordedHiddenMineIndices, sha256Hex, ports.fetch, ports.crypto || webcrypto, isProjectionProxyMaterial, ports.shadowOnlyNodeIndices || shadowOnlyNodeIndices, applySourceWaterDepth, readGeometryResponse, checkGeometryAbort, reportGeometryProgress, yieldGeometryTask, applySharedTerrainMaterial, sharedVerifiableTopBlend, sectionMaterial, applySectionModuleMask, applyFollowOcclusion, ports.prepareFollowOcclusionMesh || prepareFollowOcclusionMesh, isInteriorLayer);
+)(THREE, ports.GLTFLoader, {}, ports.decode || decodeGeometryBytes, GEOMETRY_FORMATS, positiveInstanceTransform, getSourceEffectMaterial, supportsSourceEffect, isExplosiveMineMaterial, recordedHiddenMineIndices, sha256Hex, ports.fetch, ports.crypto || webcrypto, isProjectionProxyMaterial, ports.shadowOnlyNodeIndices || shadowOnlyNodeIndices, applySourceWaterDepth, readGeometryResponse, checkGeometryAbort, reportGeometryProgress, yieldGeometryTask, applySharedTerrainMaterial, sharedVerifiableTopBlend, sectionMaterial, applySectionModuleMask, applyFollowOcclusion, ports.prepareFollowOcclusionMesh || prepareFollowOcclusionMesh, isInteriorLayer, kilnPeakSupports, partitionKilnPeakSupport);
 
 test("follow modules join every material primitive of one source instance without hiding its repeated neighbors", () => {
   const { batchStaticMeshes } = compile();
@@ -72,6 +73,58 @@ test("follow modules join every material primitive of one source instance withou
   for (const mesh of again.children) for (const token of mesh.userData.followModules) {
     assert.ok(!earlier.has(token), "another geometry load has its own module namespace");
   }
+});
+
+test("audited peak supports split into reversible lower and complete collar batches without cutting unrelated instances", () => {
+  const { batchStaticMeshes } = compile();
+  const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
+    -1,-1,0, 1,-1,0, 0,1,0,
+  ],3));
+  geometry.setIndex([0,1,2]);
+  const scene = new THREE.Group(), material = new THREE.MeshStandardMaterial();
+  const instances = new THREE.InstancedMesh(geometry,material,2);
+  instances.setMatrixAt(0,new THREE.Matrix4()); instances.setMatrixAt(1,new THREE.Matrix4().makeTranslation(20,0,0));
+  scene.add(instances);
+  const root = batchStaticMeshes(scene,"26542162",new Set(),new Map([[instances,{nodes:3}]]),{
+    sectionPlane:{value:new THREE.Vector4()}, sectionMeshNames:[null,null,null,"Pillar"],
+    followOcclusion:{value:new THREE.Vector4()},
+    kilnPeakSupports:{cutY:0,matches:(node,matrix)=>node===3 && matrix.elements[12]===0},
+  });
+  assert.equal(root.children.length,3);
+  const lower=root.children.find(m=>m.userData.kilnPeakSupport), collar=root.children.find(m=>m.userData.kilnPeakCollar);
+  const other=root.children.find(m=>!m.userData.kilnPeakSupport&&!m.userData.kilnPeakCollar);
+  assert.equal(lower.userData.kilnOuterSkin,true);
+  assert.equal(collar.userData.kilnOuterSkin,undefined);
+  assert.equal(other.userData.kilnOuterSkin,undefined);
+  assert.equal(lower.material,material);assert.equal(collar.material,material);
+  assert.equal(lower.geometry.getAttribute("peakSectionModule").getW(0),0);
+  assert.equal(collar.geometry.getAttribute("peakSectionModule").getW(0),0);
+  assert.equal(other.userData.followModules[0].sourceInstance,1);
+  assert.equal(lower.userData.followModules[0].role,"peak-support");
+  assert.equal(collar.userData.followModules[0].role,"peak-collar");
+  assert.deepEqual([...other.geometry.index.array],[0,1,2]);
+  assert.equal(geometry.getAttribute("position").count,3);
+});
+
+test("native summit bridge stone and trim share the same clipped source module while inner bridges stay whole", () => {
+  const { batchStaticMeshes } = compile(), scene = new THREE.Group(), summit = new THREE.Group();
+  const geometry = new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute([0,-1,0, 1,-1,0, 0,1,0],3));
+  geometry.setIndex([0,1,2]);
+  for(const name of ["M_temple_stone_Citadel","Tarnished Gold Carving"])
+    summit.add(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({name})));
+  const inner=new THREE.Mesh(geometry,summit.children[0].material);scene.add(summit,inner);
+  const root=batchStaticMeshes(scene,"26542162",new Set(),new Map([[summit,{nodes:294}],[inner,{nodes:293}]]),{
+    followOcclusion:{value:new THREE.Vector4()},
+    kilnPeakSupports:{cutY:0,matches:node=>node===294},
+  });
+  const lower=root.children.filter(m=>m.userData.kilnPeakSupport),upper=root.children.filter(m=>m.userData.kilnPeakCollar);
+  assert.equal(lower.length,2);assert.equal(upper.length,2);
+  assert.equal(lower[0].userData.followModules[0],lower[1].userData.followModules[0]);
+  assert.equal(upper[0].userData.followModules[0],upper[1].userData.followModules[0]);
+  assert.notEqual(lower[0].userData.followModules[0],upper[0].userData.followModules[0]);
+  const kept=root.children.find(m=>m.userData.followModules[0].sourceNode===293);
+  assert.equal(kept.userData.kilnOuterSkin,undefined);
+  assert.deepEqual([...kept.geometry.index.array],[0,1,2]);
 });
 
 test("facade modules keep the interior, exterior and protected entrance floor independent", () => {
