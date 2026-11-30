@@ -1,0 +1,22 @@
+/* 32-unit artwork at 64 CSS px: double-size native cursors, no tracking overlay.
+   Hotspots sit on the arrow / fingertip / text caret, not the image corners. */
+@media (any-pointer: fine) {
+  :root {
+    /* Absolute paths also resolve when var() is consumed by another stylesheet. */
+    --cursor-default: url("/src/cursors/arrow.svg") 7 5, default;
+    --cursor-pointer: url("/src/cursors/hand.svg") 33 5, pointer;
+    --cursor-text: url("/src/cursors/text.svg") 32 32, text;
+    --cursor-wait: url("/src/cursors/wait.svg") 32 32, wait;
+    --cursor-not-allowed: url("/src/cursors/unavailable.svg") 32 32, not-allowed;
+  }
+
+  body { cursor: var(--cursor-default); }
+  a[href], button, summary, select, [role="button"],
+  input:is([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"], [type="color"]) {
+    cursor: var(--cursor-pointer);
+  }
+  input:not([type]),
+  input:is([type="text"], [type="password"], [type="email"], [type="search"], [type="tel"], [type="url"], [type="number"]),
+  textarea, [contenteditable="true"] { cursor: var(--cursor-text); }
+  :disabled, [aria-disabled="true"] { cursor: var(--cursor-not-allowed); }
+}

@@ -58,7 +58,7 @@ export function mountMapDiagnostics(canvas, { getRenderDiagnostics = () => ({}) 
   panel.className = "map-loading-diagnostics";
   Object.assign(panel.style, { position: "absolute", right: "12px", bottom: "12px", zIndex: "3", maxWidth: "min(28rem, calc(100% - 24px))", maxHeight: "45%", overflow: "auto", color: "#e4e8db", background: "#10201ded", border: "1px solid #64725e", borderRadius: "8px", padding: "7px 10px", fontSize: "12px", pointerEvents: "auto" });
   summary.textContent = tr("加载诊断", "Loading diagnostics");
-  summary.style.cursor = "pointer";
+  summary.style.cursor = "var(--cursor-pointer, pointer)";
   description.textContent = tr("若地图卡住，可复制此信息。诊断只保存在本机，不含房间号或账号信息。", "If the map stalls, copy this information. Diagnostics stay on this device and contain no room or account details.");
   description.style.maxWidth = "26rem";
   Object.assign(output.style, { whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text", fontSize: "11px" });
