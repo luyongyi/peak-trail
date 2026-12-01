@@ -1,9 +1,9 @@
 /* 32-unit artwork at 64 CSS px: double-size native cursors, no tracking overlay.
-   Hotspots sit on the arrow / fingertip / text caret, not the image corners. */
+   Hotspots sit on the fingertip / text caret, not the image corners. */
 @media (any-pointer: fine) {
   :root {
     /* Absolute paths also resolve when var() is consumed by another stylesheet. */
-    --cursor-default: url("/src/cursors/arrow.svg") 7 5, default;
+    --cursor-default: url("/src/cursors/point.svg") 24 4, default;
     --cursor-pointer: url("/src/cursors/hand.svg") 33 5, pointer;
     --cursor-text: url("/src/cursors/text.svg") 32 32, text;
     --cursor-wait: url("/src/cursors/wait.svg") 32 32, wait;
