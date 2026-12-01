@@ -298,6 +298,7 @@ function* buildStaticMeshes(scene, gameBuildId, shadowOnlyNodes = new Set(), ass
   // numbers in another chapter/load never become the same hiding unit.
   const followModules = context.followOcclusion || sectionModules ? new Map() : null;
   const instance = new THREE.Matrix4();
+  const worldPartBounds = new THREE.Box3();
   const prepared = new Set();
   const facadePartitions = new Map(), coreMaterials = new Map();
   const sectionMaterials = new Map();
@@ -419,11 +420,16 @@ function* buildStaticMeshes(scene, gameBuildId, shadowOnlyNodes = new Set(), ass
           const sourceNode = nodeIndex ?? object.uuid, moduleKey = `${sourceNode}:${instanceIndex}:${role}`;
           if (!followModules.has(moduleKey)) followModules.set(moduleKey, { sourceNode, sourceInstance: instanceIndex, role });
           const module = followModules.get(moduleKey);
+          // Unity-world bounds include every drawn material primitive of the
+          // original renderer, excluding unused static-batch positions. The
+          // display origin and Z reflection are applied by the model parent.
+          const sourceBounds = module.followBounds ?? module.sectionBounds ?? new THREE.Box3();
+          const primitiveBounds = cachedBounds(part.geometry, Array.isArray(material), true);
+          if (!primitiveBounds.isEmpty())
+            sourceBounds.union(worldPartBounds.copy(primitiveBounds).applyMatrix4(worldMatrix));
+          if (context.followOcclusion) module.followBounds = sourceBounds;
           if (sectionModules) {
-            // Include every material primitive of this original renderer,
-            // never unused vertices from a shared Unity static-batch buffer.
-            module.sectionBounds ||= new THREE.Box3();
-            module.sectionBounds.union(cachedBounds(part.geometry, Array.isArray(material), true).clone().applyMatrix4(worldMatrix));
+            module.sectionBounds = sourceBounds;
             const drawMaterials = Array.isArray(material) ? material : [material];
             if (role === "object" && drawMaterials.some(item => item.userData?.peakSectionMode === "module")) module.sectionModule = true;
           }

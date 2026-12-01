@@ -38,10 +38,9 @@ test("terrain is queried from both sides, with normals facing back toward the ca
   assert.equal(mesh.material.side, THREE.FrontSide, "query must not mutate rendering materials");
 });
 
-test("the fade ignores culled faces and geometry before the near plane but recognizes visible foliage", () => {
+test("rendered-face queries ignore culled faces and geometry before the near plane", () => {
   const near = triangle(), leaves = triangle();
   near.position.z = 9.95;
-  leaves.material.userData.peakTerrain = { sourceColors: { shader: "GD/FoliageGD" } };
   leaves.scale.x = -1;
   const query = new FollowTerrainQuery(THREE).setRoots([near, leaves]);
   const options = { renderedFacesOnly: true, minimumDistance: 0.08 };
@@ -49,6 +48,19 @@ test("the fade ignores culled faces and geometry before the near plane but recog
   assert.equal(query.cast(vec(0, 0, -1), vec(0, 0, 1), 20, null, options), null);
   leaves.material.side = THREE.DoubleSide;
   close(query.cast(vec(0, 0, -1), vec(0, 0, 1), 20, null, options).distance, 1);
+});
+
+test("alpha-cutout and soft foliage cards cannot trigger whole-source hiding through transparent texels", () => {
+  const solid = triangle();
+  const options = { renderedFacesOnly: true, minimumDistance: 0.08 };
+  for (const settings of [{ alphaTest: .5 }, { alphaHash: true }, { transparent: true }, { foliage: true }]) {
+    const card = triangle({ material: material() }); card.position.z = 5;
+    if (settings.foliage) card.material.userData.peakTerrain = { sourceColors: { shader: "GD/FoliageGD" } };
+    else Object.assign(card.material, settings);
+    const query = new FollowTerrainQuery(THREE).setRoots([card, solid]);
+    assert.deepEqual(query.castAll(vec(0, 0, 10), vec(0, 0, -1), 20, null, options).map(hit => hit.mesh), [solid]);
+    assert.equal(card.visible, true, "the foliage remains rendered; only its triggering policy changes");
+  }
 });
 
 test("maxDistance is exact in world metres and ray origins may be on a surface or inside bounds", () => {

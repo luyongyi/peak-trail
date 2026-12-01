@@ -1,30 +1,32 @@
-# Website hand cursors
+# Native game hand cursors
 
-The two hand SVGs adapt the user's supplied white PEAK four-digit hand silhouette
-to small website cursors. They are vector drawings, not renders of the player mesh.
-Both are 64 × 64 pixels, retaining the requested double-size cursors.
+The website uses the original PEAK cursor textures, with their decoded RGBA pixels
+unchanged. Both PNGs are 64 × 64 pixels and use the game's hotspot at 32, 32.
+There is no recoloring, silhouette redrawing, cropping or enlargement.
 
-- `point.svg`: extended index finger, roughly 18° left of vertical; hotspot 24, 4.
-- `hand.svg`: extended middle finger; hotspot 33, 5.
-- Both contain three long fingers and one tucked thumb, with no fifth finger,
-  fingernails, glove cuff or cuff button.
-- White silhouettes and transparent fold details match the supplied reference;
-  there is no colored outline, shading or background rectangle.
+| Website asset | Game source, build 26542162 | Native state |
+| --- | --- | --- |
+| `web/src/cursors/hand-open.png` | `globalgamemanagers.assets`, Texture2D 57 `Cursor` | Default and mouse released |
+| `web/src/cursors/hand-closed.png` | `sharedassets1.assets`, Texture2D 24 `Cursor2` | Left mouse button pressed |
 
-## Local game references checked
+## Verified source behavior
 
-- `data/avatar-assets/26155610/customization/Passport_Hand-sharedassets3-assets-321.png`:
-  original four-digit palm silhouette, rounded fingertips.
-- Installed build 26542162, `resources.assets`, player `MainMesh` (Mesh 1105,
-  SkinnedMeshRenderer 24915): Thumb, Index, Middle and Pinky bone chains, no Ring.
-- Build 26542162, `sharedassets1.assets`, Texture2D 24 `Cursor2`: UI palette and outline.
-- `resources.assets`, Mesh 1254 `chubby hand pioint`: checked as an additional
-  shape reference; not shipped because it includes the forearm and has no
-  matching middle-finger pose.
+The installed `Assembly-CSharp.dll` class `CursorAnimation` passes these textures
+directly to `Cursor.SetCursor(texture, new Vector2(32f, 32f), CursorMode.Auto)`.
+`Start` selects `cursorOpen`; `Input.GetMouseButtonDown(0)` selects `curserClosed`;
+`Input.GetMouseButtonUp(0)` restores `cursorOpen`. This code does not multiply a
+color, scale or modify the texture. The serialized `CursorAnimation` components
+in `level1` (path ID 49931) and `level3` (path ID 19615) confirm both bindings.
 
-`M_Scout skin` / `M_PingHand` use runtime skin-tone overrides. Their serialized
-material color is not a universal player skin color. The user selected the white
-silhouette reference instead of a particular player skin tone or the `Cursor2` palette.
+[Source evidence](cursor-source-evidence.json) records the assembly, serialized
+objects, PNG files and decoded-pixel SHA-256 values. This identifies the actual
+cursor assets rather than the separate passport hand icon or player hand meshes.
 
-The browser loads the SVGs as native CSS cursors only on fine-pointer devices.
-There is no pointer-tracking script or 3D renderer attached to the cursor.
+## Browser integration
+
+`cursors.css` applies the open hand to default and clickable surfaces on
+fine-pointer devices. `:root:active` switches both cursor variables to the closed
+hand for the press; release restores the open hand. The cursor remains a native
+CSS cursor, with no pointer-tracking script, overlay element or 3D renderer.
+Text entry, waiting and unavailable states retain their separate semantic cursors.
+The textures use absolute same-origin URLs so variables work across stylesheets.

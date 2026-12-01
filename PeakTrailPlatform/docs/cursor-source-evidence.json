@@ -1,0 +1,110 @@
+{
+  "gameBuildId": "26542162",
+  "assemblySha256": "a3643f11dc444d86491270b224c0a0caf9126a10b26731feb97fc85ad1d82038",
+  "verifiedMethod": "CursorAnimation (current installed Assembly-CSharp.dll, ilspycmd -t CursorAnimation stdout on 2026-12-01)",
+  "hotspot": [
+    32,
+    32
+  ],
+  "textureSize": [
+    64,
+    64
+  ],
+  "cursorMode": "Auto",
+  "initial": "cursorOpen",
+  "leftMouseDown": "curserClosed",
+  "leftMouseUp": "cursorOpen",
+  "colorHandling": "The current CursorAnimation passes the serialized Texture2D directly to UnityEngine.Cursor.SetCursor. It performs no material/color multiplication, texture mutation or scaling. CursorHandler controls visibility/lock only.",
+  "bindings": [
+    {
+      "file": "level1",
+      "pathId": 49931,
+      "sourceObjectSha256": "dcc795c6ee78e90af56aa5c77bd80e5cb09da15a20fac00fc1f293ba221c3247",
+      "fields": {
+        "cursorOpen": {
+          "file": "globalgamemanagers.assets",
+          "pathId": 57,
+          "name": "Cursor",
+          "size": [
+            64,
+            64
+          ]
+        },
+        "curserClosed": {
+          "file": "sharedassets1.assets",
+          "pathId": 24,
+          "name": "Cursor2",
+          "size": [
+            64,
+            64
+          ]
+        }
+      }
+    },
+    {
+      "file": "level3",
+      "pathId": 19615,
+      "sourceObjectSha256": "8bf67ef293e705fb9a806329d7411590064d31d04d1383b701b8054629b6bde6",
+      "fields": {
+        "cursorOpen": {
+          "file": "globalgamemanagers.assets",
+          "pathId": 57,
+          "name": "Cursor",
+          "size": [
+            64,
+            64
+          ]
+        },
+        "curserClosed": {
+          "file": "sharedassets1.assets",
+          "pathId": 24,
+          "name": "Cursor2",
+          "size": [
+            64,
+            64
+          ]
+        }
+      }
+    }
+  ],
+  "textures": [
+    {
+      "file": "globalgamemanagers.assets",
+      "pathId": 57,
+      "name": "Cursor",
+      "size": [
+        64,
+        64
+      ],
+      "sourceObjectSha256": "01b08e6b41bc08f659c40b8c2976155a5d98dd3aeee201dd8bf0ab0dcc93a3a3",
+      "pngPath": "web/src/cursors/hand-open.png",
+      "pngSha256": "e31a6fe2af3a647354e1f1015d40cae35109ab1da6d0992439398a1fae157645",
+      "rgbaSha256": "9430079f96bd1de609caf951714e1462a3623ebc6c40cc7018524feff127bd39"
+    },
+    {
+      "file": "sharedassets1.assets",
+      "pathId": 24,
+      "name": "Cursor2",
+      "size": [
+        64,
+        64
+      ],
+      "sourceObjectSha256": "2f20f0865df66e05ba768ea5cbca008a408166bc8c900ff246698c5e5fe17536",
+      "pngPath": "web/src/cursors/hand-closed.png",
+      "pngSha256": "1fbd6a1020804ab52547290bb6ac402a5abd8581f1ef0d84372704c91fac4503",
+      "rgbaSha256": "d99b44ccb64a35dc8522c6da25b60b1f61ac57d4a5333eaeeb04367695122b71"
+    }
+  ],
+  "schemaVersion": 1,
+  "websiteIntegration": {
+    "default": "web/src/cursors/hand-open.png",
+    "clickable": "web/src/cursors/hand-open.png",
+    "active": "web/src/cursors/hand-closed.png",
+    "activationSelector": ":root:active",
+    "hotspot": [
+      32,
+      32
+    ],
+    "pixelTransform": "none"
+  }
+}

@@ -33,34 +33,46 @@ test("follow modules join every material primitive of one source instance withou
   const { batchStaticMeshes } = compile();
   const build = () => {
     const geometry = new THREE.BoxGeometry(), scene = new THREE.Group(), associations = new Map();
+    const trimGeometry = new THREE.BufferGeometry()
+      .setAttribute("position", new THREE.Float32BufferAttribute([1,-1,2, 2,0,1, 2,1,2, 9000,9000,9000], 3))
+      .setIndex([0,1,2, 0,1,3]);
+    trimGeometry.setDrawRange(0, 3);
+    trimGeometry.computeBoundingBox();
     const materials = [new THREE.MeshStandardMaterial({ name: "stone" }), new THREE.MeshStandardMaterial({ name: "trim" })];
     const instancedNode = new THREE.Group(), singleNode = new THREE.Group();
-    for (const material of materials) {
-      const instances = new THREE.InstancedMesh(geometry, material, 2);
+    for (const [primitive, material] of [[geometry, materials[0]], [trimGeometry, materials[1]]]) {
+      const instances = new THREE.InstancedMesh(primitive, material, 2);
       instances.setMatrixAt(0, new THREE.Matrix4().makeTranslation(10, 0, 0));
       instances.setMatrixAt(1, new THREE.Matrix4().makeScale(-1, 1, 1).setPosition(20, 0, 0));
       instancedNode.add(instances);
-      singleNode.add(new THREE.Mesh(geometry, material));
+      singleNode.add(new THREE.Mesh(primitive, material));
     }
     singleNode.position.set(30, 0, 0);
     scene.add(instancedNode, singleNode);
     associations.set(instancedNode, { nodes: 12 }); associations.set(singleNode, { nodes: 13 });
     const root = batchStaticMeshes(scene, "26542162", new Set(), associations,
       { followOcclusion: { value: new THREE.Vector4() } });
-    return { root, geometry };
+    return { root, geometry, trimGeometry };
   };
-  const { root, geometry } = build();
+  const { root, geometry, trimGeometry } = build();
+  const expected = {
+    "12:0": [[9.5,-1,-.5], [12,1,2]],
+    "12:1": [[18,-1,-.5], [20.5,1,2]],
+    "13:0": [[29.5,-1,-.5], [32,1,2]],
+  };
   const byModule = new Map();
   for (const mesh of root.children) {
     assert.equal(mesh.userData.followModules.length, mesh.count);
     assert.equal(mesh.geometry.getAttribute("peakFollowHidden").count, mesh.count);
-    assert.notEqual(mesh.geometry, geometry, "instance visibility must not mutate a shared source geometry");
+    assert.notEqual(mesh.geometry, mesh.material.name === "stone" ? geometry : trimGeometry,
+      "instance visibility must not mutate a shared source geometry");
     for (const token of mesh.userData.followModules) {
       const key = `${token.sourceNode}:${token.sourceInstance}`;
       if (!byModule.has(key)) byModule.set(key, { token, materials: [] });
       const module = byModule.get(key);
       assert.equal(token, module.token, "material primitives share the exact interned token");
       assert.equal(token.role, "object");
+      assert.deepEqual([token.followBounds.min.toArray(), token.followBounds.max.toArray()], expected[key]);
       module.materials.push(mesh.material.name);
     }
   }
@@ -68,6 +80,7 @@ test("follow modules join every material primitive of one source instance withou
   assert.equal(new Set([...byModule.values()].map(entry => entry.token)).size, 3);
   for (const entry of byModule.values()) assert.deepEqual(entry.materials.sort(), ["stone", "trim"]);
   assert.equal(geometry.getAttribute("peakFollowHidden"), undefined);
+  assert.equal(trimGeometry.getAttribute("peakFollowHidden"), undefined);
   const again = build().root;
   const earlier = new Set([...byModule.values()].map(entry => entry.token));
   for (const mesh of again.children) for (const token of mesh.userData.followModules) {
@@ -234,7 +247,7 @@ test("section-only views bind complete multi-material modules to precise bounds,
   assert.equal(trimGeometry.getAttribute("peakSectionModule"), undefined);
 });
 
-test("non-terminal chapters carrying the shared section plane skip module bounds, attributes and shader hooks", () => {
+test("non-terminal chapters carrying the shared section plane skip section attributes and shader hooks", () => {
   const { batchStaticMeshes } = compile();
   for (const following of [false, true]) {
     const scene = new THREE.Group(), geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial();
@@ -247,7 +260,8 @@ test("non-terminal chapters carrying the shared section plane skip module bounds
     const context = { sectionPlane: plane, sectionMeshNames: following ? [] : null };
     if (following) context.followOcclusion = { value: new THREE.Vector4() };
     const root = batchStaticMeshes(scene, "26542162", new Set(), new Map(), context), mesh = root.children[0];
-    assert.equal(vertexReads, 0, "ordinary chapters keep their existing conservative accessor bounds");
+    if (following) assert.ok(vertexReads > 0, "follow masks use genuine indexed geometry bounds");
+    else assert.equal(vertexReads, 0, "without follow or section masks the existing accessor bounds suffice");
     assert.equal(mesh.geometry.getAttribute("peakSectionModule"), undefined);
     assert.equal(mesh.geometry.getAttribute("peakSectionExtent"), undefined);
     const shader = { uniforms: {}, vertexShader: "#include <begin_vertex>", fragmentShader: "#include <clipping_planes_fragment>" };
@@ -257,6 +271,7 @@ test("non-terminal chapters carrying the shared section plane skip module bounds
     if (following) {
       assert.equal(mesh.geometry.getAttribute("peakFollowHidden").count, 1);
       assert.equal(mesh.userData.followModules[0].sectionBounds, undefined);
+      assert.ok(mesh.userData.followModules[0].followBounds.equals(geometry.boundingBox));
       assert.equal(shader.uniforms.peakFollowSubject, context.followOcclusion);
     } else {
       assert.equal(mesh.geometry, geometry);

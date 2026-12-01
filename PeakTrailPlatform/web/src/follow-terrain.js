@@ -116,14 +116,17 @@ function triangleTree(geometry) {
 function solidMaterial(material, ignoreSectionMaterials, frontFacing) {
   if (!material || material.visible === false || material.opacity === 0) return false;
   if (ignoreSectionMaterials && material.userData?.peakSectionPlane && material.userData?.peakSectionMode !== "module") return false;
+  const sourceShader = material.userData?.peakTerrain?.sourceColors?.shader;
   if (frontFacing !== undefined) {
-    // Match the materials eligible for the GPU fade and Three's side culling.
-    // Foliage may cover the fixed camera even though it is not a hard wall.
+    // Triangle hits cannot tell a leaf from a transparent texel on its card.
+    // Such a hit must not erase the whole source renderer (or its neighbours
+    // in a native static batch). Leaf slots still hide with a solid owner.
     return (material.isMeshStandardMaterial || material.isMeshBasicMaterial)
       && material.depthWrite && !material.userData?.peakSourceEffect
+      && !material.transparent && !(material.alphaTest > 0) && !material.alphaHash
+      && !SOFT_FOLIAGE_SHADERS.has(sourceShader)
       && (material.side === DOUBLE_SIDE || (material.side === FRONT_SIDE) === frontFacing);
   }
-  const sourceShader = material.userData?.peakTerrain?.sourceColors?.shader;
   if (SOFT_FOLIAGE_SHADERS.has(sourceShader)) return false;
   const effect = material.userData?.peakSourceEffect;
   if (["water", "fog"].includes(effect?.kind)) return false;

@@ -11,6 +11,11 @@ function fixture() {
   function batch(points, modules, { protectedFloor = false, geometry = original } = {}) {
     const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), points.length);
     points.forEach((point, index) => mesh.setMatrixAt(index, new THREE.Matrix4().makeTranslation(...point)));
+    geometry.computeBoundingBox();
+    modules.forEach((module, index) => {
+      module.followBounds ||= new THREE.Box3();
+      module.followBounds.union(geometry.boundingBox.clone().translate(new THREE.Vector3(...points[index])));
+    });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.userData.followModules = modules;
     mesh.userData.followOcclusionProtected = protectedFloor;
@@ -80,7 +85,7 @@ test('module masks are batch-local while all large vertex/index buffers remain s
 
 test('side rays catch foreground beside the anchor but stop before contact surfaces', () => {
   const f = fixture();
-  f.front.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1.2, 0, 5));
+  f.front.setMatrixAt(0, new THREE.Matrix4().makeTranslation(.9, 0, 5));
   f.front.instanceMatrix.needsUpdate = true;
   f.behind.visible = false;
   assert.equal(f.controller.update(f.options), 1);
@@ -88,6 +93,99 @@ test('side rays catch foreground beside the anchor but stop before contact surfa
   assert.deepEqual(f.mask(f.contact), [0]);
   f.front.visible = false;
   assert.equal(f.controller.update(f.options), 0, 'actual visibility still applies to hidden modules');
+});
+
+function coastFixture() {
+  const root = new THREE.Group();
+  function add(size, point, module = {}, options = {}) {
+    const geometry = new THREE.BoxGeometry(...size), matrix = new THREE.Matrix4().makeTranslation(...point);
+    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(options), 1);
+    mesh.setMatrixAt(0, matrix); mesh.instanceMatrix.needsUpdate = true;
+    geometry.computeBoundingBox();
+    module.followBounds ||= new THREE.Box3();
+    module.followBounds.union(geometry.boundingBox.clone().applyMatrix4(matrix));
+    mesh.userData.followModules = [module]; prepareFollowOcclusionMesh(mesh, THREE);
+    root.add(mesh); return mesh;
+  }
+  const camera = new THREE.PerspectiveCamera(40, 1, .08, 200);
+  const anchor = new THREE.Vector3(0, .3, 0);
+  camera.position.set(0, 8, 10); camera.lookAt(anchor); camera.updateMatrixWorld();
+  const controller = new FollowOcclusionModules(THREE), query = new FollowTerrainQuery(THREE);
+  const options = { query, camera, anchor, radius: 9 };
+  const setup = () => { query.setRoots([root]); controller.setRoots([root]); };
+  const mask = mesh => mesh.geometry.getAttribute('peakFollowHidden').getX(0);
+  return { root, add, camera, anchor, controller, options, setup, mask };
+}
+
+test('a descending shore view keeps the broad sand base and hides only the independent foreground rock', () => {
+  const f = coastFixture();
+  const sand = f.add([40, .2, 30], [0, -.8, 0]);
+  const rock = f.add([2, 2, .5], [0, 4, 5]);
+  const shell = f.add([.5, 1, .5], [1, 4, 5], rock.userData.followModules[0], { transparent: true, opacity: .5 });
+  f.setup();
+  const eye = f.camera.position.clone();
+  assert.equal(f.controller.update(f.options), 1);
+  assert.equal(f.mask(sand), 0, 'never punch a rectangular hole down to the water');
+  assert.equal(f.mask(rock), 1); assert.equal(f.mask(shell), 1, 'the confirmed rock still hides as one complete module');
+  assert.deepEqual(f.camera.position, eye, 'occlusion does not push the camera towards the player');
+});
+
+test('a nearby support protects all its source material slots, including a foreground lip', () => {
+  const f = coastFixture(), shared = {};
+  const floor = f.add([6, .2, 8], [0, -.8, 0], shared);
+  const lip = f.add([2, 2, .5], [0, 4, 5], shared);
+  f.setup();
+  assert.equal(f.controller.update(f.options), 0);
+  assert.equal(f.mask(floor), 0); assert.equal(f.mask(lip), 0);
+  f.root.position.set(100, 20, -150); f.root.scale.z = -1;
+  f.camera.position.set(100, 28, -160); f.anchor.set(100, 20.3, -150);
+  f.camera.lookAt(f.anchor); f.camera.updateMatrixWorld(); f.setup();
+  assert.equal(f.controller.update(f.options), 0, 'support protection uses the same transformed viewer coordinates');
+  assert.equal(f.mask(floor), 0);
+});
+
+test('a large combined renderer ahead of the player is retained even without nearby contact', () => {
+  const f = coastFixture();
+  const ground = f.add([40, 1, 30], [0, 4, 20]);
+  f.setup();
+  assert.equal(f.controller.update(f.options), 0);
+  assert.equal(f.mask(ground), 0, 'a hit on one edge must not remove the whole terrain chunk');
+});
+
+test('zooming out does not widen the hide footprint into unrelated rocks on either side', () => {
+  const f = coastFixture();
+  const side = f.add([.5, 1, .5], [4.5, 4.15, 5]);
+  f.setup();
+  assert.equal(f.controller.update(f.options), 0);
+  assert.equal(f.mask(side), 0);
+});
+
+test('a tall narrow tree ahead of the player still hides; height alone does not make it continuous terrain', () => {
+  const f = coastFixture();
+  const trunk = f.add([1, 20, 1], [0, 6, 5]);
+  f.setup();
+  assert.equal(f.controller.update(f.options), 1);
+  assert.equal(f.mask(trunk), 1);
+});
+
+test('one protected primitive protects its shared source module from hits on another primitive', () => {
+  const f = fixture();
+  f.secondFace.userData.followOcclusionProtected = true;
+  f.controller.setRoots([f.root]);
+  assert.equal(f.controller.update(f.options), 1);
+  assert.deepEqual(f.mask(f.front), [0, 0]); assert.deepEqual(f.mask(f.secondFace), [0]);
+  assert.deepEqual(f.mask(f.behind), [1]);
+});
+
+test('unclassified sources stay visible and contact protection bypasses the throttled broad-phase interval', () => {
+  const f = fixture();
+  delete f.front.userData.followModules[0].followBounds;
+  f.controller.setRoots([f.root]);
+  assert.equal(f.controller.update(f.options), 1);
+  assert.deepEqual(f.mask(f.front), [0, 0], 'unknown source bounds are not permission to erase a renderer');
+  f.anchor.z = 1.4;
+  assert.equal(f.controller.update({ ...f.options, deltaSeconds: 0 }), 0);
+  assert.deepEqual(f.mask(f.behind), [0], 'approaching the support restores it immediately');
 });
 
 test('a removed recorded instance is not revived by resetting camera visibility', () => {

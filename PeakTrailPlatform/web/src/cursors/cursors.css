@@ -1,13 +1,18 @@
-/* 32-unit artwork at 64 CSS px: double-size native cursors, no tracking overlay.
-   Hotspots sit on the fingertip / text caret, not the image corners. */
+/* Original PEAK open/closed cursors: 64 px, native 32,32 hotspot.
+   No recoloring, scaling, mouse tracking or overlay element. */
 @media (any-pointer: fine) {
   :root {
     /* Absolute paths also resolve when var() is consumed by another stylesheet. */
-    --cursor-default: url("/src/cursors/point.svg") 24 4, default;
-    --cursor-pointer: url("/src/cursors/hand.svg") 33 5, pointer;
+    --cursor-default: url("/src/cursors/hand-open.png") 32 32, default;
+    --cursor-pointer: url("/src/cursors/hand-open.png") 32 32, pointer;
     --cursor-text: url("/src/cursors/text.svg") 32 32, text;
     --cursor-wait: url("/src/cursors/wait.svg") 32 32, wait;
     --cursor-not-allowed: url("/src/cursors/unavailable.svg") 32 32, not-allowed;
+  }
+
+  :root:active {
+    --cursor-default: url("/src/cursors/hand-closed.png") 32 32, default;
+    --cursor-pointer: url("/src/cursors/hand-closed.png") 32 32, pointer;
   }
 
   body { cursor: var(--cursor-default); }

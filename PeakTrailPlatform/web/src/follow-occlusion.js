@@ -54,10 +54,18 @@ export function prepareFollowOcclusionMesh(mesh, THREE) {
 const SAMPLE_OFFSETS = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1],
   [-.707, -.707], [-.707, .707], [.707, -.707], [.707, .707]];
 const CONTACT_MARGIN = .65;
+// The avatar is about person-sized even when the camera frames a whole hill.
+// A screen-sized footprint used to reach 9 m below/beside it and erase entire
+// floor renderers. Whole-renderer removal is only safe for local obstructions.
+const MAX_SAMPLE_RADIUS = 1.25;
+const CONTACT_RADIUS = 1.5;
+const MAX_HORIZONTAL_SPAN = 12;
 
 export class FollowOcclusionModules {
   constructor(THREE) {
     this.modules = new Map();
+    this.bounds = new Map();
+    this.protectedModules = new Set();
     this.hidden = new Set();
     this.elapsed = Infinity;
     this.right = new THREE.Vector3(); this.up = new THREE.Vector3();
@@ -69,18 +77,37 @@ export class FollowOcclusionModules {
   setRoots(roots) {
     this.reset();
     this.modules.clear();
+    this.bounds.clear();
+    this.protectedModules.clear();
     const seen = new Set();
-    for (const root of roots) root.traverse(mesh => {
-      if (seen.has(mesh) || mesh.userData.followOcclusionProtected) return;
-      seen.add(mesh);
-      const attribute = mesh.geometry?.getAttribute("peakFollowHidden");
-      const modules = mesh.userData.followModules;
-      if (!attribute || !modules) return;
-      modules.forEach((module, index) => {
-        if (!this.modules.has(module)) this.modules.set(module, []);
-        this.modules.get(module).push({ attribute, index });
+    for (const root of roots) {
+      root.updateWorldMatrix(true, true);
+      root.traverse(mesh => {
+        if (seen.has(mesh)) return;
+        seen.add(mesh);
+        const attribute = mesh.geometry?.getAttribute("peakFollowHidden");
+        const modules = mesh.userData.followModules;
+        if (!attribute || !modules) return;
+        modules.forEach((module, index) => {
+          if (!this.modules.has(module)) this.modules.set(module, []);
+          this.modules.get(module).push({ attribute, index });
+          if (mesh.userData.followOcclusionProtected) this.protectedModules.add(module);
+          if (module.followBounds && !this.bounds.has(module)) {
+            // Source bounds already include the original instance transform.
+            // Only the loaded model's parent transform supplies viewer origin,
+            // Z conversion and height scale; mesh.scale.x factors reflection.
+            const bounds = module.followBounds.clone();
+            if (mesh.parent) bounds.applyMatrix4(mesh.parent.matrixWorld);
+            this.bounds.set(module, bounds);
+            const source = module.followBounds;
+            if (bounds.isEmpty() || ![...bounds.min.toArray(), ...bounds.max.toArray()].every(Number.isFinite)
+                || Math.max(source.max.x - source.min.x,
+                  source.max.z - source.min.z) > MAX_HORIZONTAL_SPAN) this.protectedModules.add(module);
+          }
+          if (!module.followBounds) this.protectedModules.add(module);
+        });
       });
-    });
+    }
   }
 
   update({ query, camera, anchor, section, radius, deltaSeconds = Infinity }) {
@@ -88,15 +115,17 @@ export class FollowOcclusionModules {
     // This coarse object decision runs at 15 Hz, immediately after teleports,
     // and on root resets. Position interpolation and camera rendering stay full rate.
     if (this.elapsed < 1 / 15 && this.lastEye.distanceToSquared(camera.position) < 4
-      && this.lastAnchor.distanceToSquared(anchor) < 4) return this.hidden.size;
+      && this.lastAnchor.distanceToSquared(anchor) < 4
+      && ![...this.hidden].some(module => this.bounds.get(module)?.distanceToPoint(anchor) <= CONTACT_RADIUS)) return this.hidden.size;
     this.elapsed = 0;
     this.lastEye.copy(camera.position); this.lastAnchor.copy(anchor);
     const next = new Set();
     this.right.setFromMatrixColumn(camera.matrixWorld, 0);
     this.up.setFromMatrixColumn(camera.matrixWorld, 1);
     const depth = this.ray.copy(anchor).sub(camera.position).length();
+    const sampleRadius = Math.min(radius, MAX_SAMPLE_RADIUS);
     if (depth > CONTACT_MARGIN && radius > 0) for (const [x, y] of SAMPLE_OFFSETS) {
-      this.target.copy(anchor).addScaledVector(this.right, x * radius).addScaledVector(this.up, y * radius);
+      this.target.copy(anchor).addScaledVector(this.right, x * sampleRadius).addScaledVector(this.up, y * sampleRadius);
       this.ray.copy(this.target).sub(camera.position);
       // Side rays stop in the same plane before the player, not behind their
       // contact surface just because the diagonal ray is longer.
@@ -105,7 +134,10 @@ export class FollowOcclusionModules {
         { renderedFacesOnly: true, minimumDistance: camera.near });
       for (const { mesh, instanceId } of hits) {
         const module = mesh.userData.followModules?.[instanceId];
-        if (this.modules.has(module)) next.add(module);
+        // Never remove the surface supporting/touching the player, even if
+        // another material primitive of that same source is hit from the eye.
+        if (this.modules.has(module) && !this.protectedModules.has(module)
+            && !(this.bounds.get(module)?.distanceToPoint(anchor) <= CONTACT_RADIUS)) next.add(module);
       }
     }
     const changed = new Set();
@@ -131,5 +163,5 @@ export class FollowOcclusionModules {
     this.elapsed = Infinity;
   }
 
-  dispose() { this.reset(); this.modules.clear(); }
+  dispose() { this.reset(); this.modules.clear(); this.bounds.clear(); this.protectedModules.clear(); }
 }
