@@ -228,7 +228,7 @@ export class FollowTerrainQuery {
   }
 
   castHits(origin, direction, maxDistance, sectionPlane,
-    { renderedFacesOnly = false, minimumDistance = 0 } = {}, collectAll = false) {
+    { renderedFacesOnly = false, minimumDistance = 0, includeProtected = false } = {}, collectAll = false) {
     const hits = collectAll ? [] : null;
     this.lastStats = { worldNodes: 0, instances: 0, triangleNodes: 0, triangles: 0 };
     if (!Number.isFinite(maxDistance) || maxDistance < 0 || !origin || !direction
@@ -251,7 +251,7 @@ export class FollowTerrainQuery {
       for (let index = node.start; index < node.end; index++) {
         const entry = this.entries[this.ids[index]];
         if (!visibleMesh(entry.mesh)
-            || (renderedFacesOnly && entry.mesh.userData.followOcclusionProtected === true)
+            || (renderedFacesOnly && !includeProtected && entry.mesh.userData.followOcclusionProtected === true)
             || boxEntry(entry.bounds, this.ray.origin, this.ray.direction, bestDistance) === Infinity) continue;
         this.lastStats.instances++;
         const hit = this.castInstance(entry, bestDistance, sectionPlane, renderedFacesOnly, minimumDistance);

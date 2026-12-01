@@ -16,7 +16,6 @@ import { latestLifeEventBefore, MARKER_LIFE_EVENT_TYPES } from "./protocol.js";
 import { SpectatorCamera, FOLLOW_DISTANCE, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE, FOLLOW_INTERIOR_DISTANCE, FOLLOW_INTERIOR_MIN_DISTANCE, FOLLOW_INTERIOR_MAX_DISTANCE } from "./spectator-camera.js";
 import { followLayerAtPosition } from "./map-enclosures.js";
 import { FollowTerrainQuery } from "./follow-terrain.js";
-import { FollowOcclusionModules } from "./follow-occlusion.js";
 import { createSectionPlane, orientSectionPlane } from "./section-plane.js";
 import { SourceWaterRenderer } from "./source-water-renderer.js";
 import { nadirCameraBounds, nadirCameraParts, supportsNadirCameraBuild } from "./nadir-camera-bounds.js";
@@ -217,8 +216,7 @@ export class TrailScene {
     this.followAnchor = new THREE.Vector3();
     this.followTmp = new THREE.Vector3();
     this.sectionPlane = createSectionPlane(THREE);
-    this.followOcclusion = { value: new THREE.Vector4(0, 0, 0, 0) };
-    this.followOcclusionModules = new FollowOcclusionModules(THREE);
+    this.followForegroundNear = 0.08;
     this.followAzimuth = 0.6;
     this.followPitch = 0.22;
     this.followDistance = FOLLOW_DISTANCE;
@@ -303,7 +301,7 @@ export class TrailScene {
     this.worldRenderer = new WorldRenderer(canvas);
     this.sourceWater = new SourceWaterRenderer();
     this.enclosureContext = new EnclosureContextRenderer({ THREE, disposeObject,
-      loadGeometry: (layer, signal, build) => loadGameGeometry(layer, signal, build, { followOcclusion: this.followOcclusion }) });
+      loadGeometry: (layer, signal, build) => loadGameGeometry(layer, signal, build) });
     this.waterDepthEntries = [];
     this.fogDepthPass = new FogDepthPass(THREE);
     this.gameAssetPack = null;
@@ -385,18 +383,13 @@ export class TrailScene {
       this.lastFrameTime = timestamp;
       // Only a followed player's live pose may protect a local contact surface.
       if (this.sectionPlane) this.sectionPlane.footing.value.w = 0;
-      if (this.followOcclusion) this.followOcclusion.value.w = 0;
       if (this.mapLootFocus?.update(timestamp)) { /* The close-up flight owns the camera this frame. */ }
       else if (this.freeCamera.mode === "free") this.freeCamera.update(delta);
       else if (this.followTargetId !== null) this.updateFollowCamera(delta);
       else this.controls.update();
       this.updateSectionPlane();
       this.updateCameraMarkerVisibility();
-      this.fogDepthPass.render({ renderer: this.renderer, scene: this.scene, camera: this.camera,
-        fogEntries: this.worldRenderer.entries.values(), depthEntries: this.waterDepthEntries,
-        hiddenRoots: [this.trailRoot, this.gridRoot, this.communityOverlay?.root, this.mapLootOverlay?.root, this.itemEventOverlay?.root].filter(Boolean) });
-      if (this.renderFailure || this.contextLost) return;
-      this.renderer.render(this.scene, this.camera);
+      this.renderMapFrame();
       if (this.renderFailure || this.contextLost) return;
       this.updatePlayerLabelPositions();
       this.worldRenderer.projectLabels(this.camera, this.viewportWidth, this.viewportHeight, true);
@@ -527,7 +520,6 @@ export class TrailScene {
     this.geometryAbort = new AbortController();
     this.geometryLoads.clear();
     this.campfireIndexError = null;
-    this.followOcclusionModules?.dispose();
     this.followTerrain?.setRoots([]);
     this.followTerrainDirty = true;
     this.enclosureContext?.clear();
@@ -778,7 +770,7 @@ export class TrailScene {
   async loadChapterGeometry(layer, signal, gameBuildId, campfire, campOnly = false) {
     const enclosures = campOnly ? [] : (this.mapPack.mapEnclosures?.enclosures || []).filter(entry => entry.segment === layer.segment);
     const token = this.buildToken;
-    const context = { chapterLayer: layer, route: this.mapPack.route, followOcclusion: this.followOcclusion,
+    const context = { chapterLayer: layer, route: this.mapPack.route,
       onProgress: progress => this.emitGeometryProgress(layer, progress, token) };
     if (!campOnly && layer.segment === 4 && isInteriorLayer(layer, this.mapPack.route))
       context.sectionPlane = this.sectionPlane;
@@ -1092,29 +1084,64 @@ export class TrailScene {
     }
   }
 
+  updatePlayerPortraitOcclusion(label, worldPosition, viewDepth, now) {
+    // Labels remain in the DOM above the canvas. Query the same visible solid
+    // triangles at 10 Hz, without a GPU readback or a second geometry index.
+    if (now < (label.nextOcclusionCheck ?? 0)) return;
+    label.nextOcclusionCheck = now + 100;
+    this.portraitRayOrigin ||= new THREE.Vector3();
+    this.portraitRayDirection ||= new THREE.Vector3();
+    this.portraitRayOrigin.setFromMatrixPosition(this.camera.matrixWorld);
+    this.portraitRayDirection.subVectors(worldPosition, this.portraitRayOrigin);
+    const distance = this.portraitRayDirection.length();
+    // A camera near plane is a view-space depth, not a sphere around the eye.
+    // Ignore contact surfaces at the player's own anchor and clipped foreground.
+    const minimumDistance = (this.lastRenderedNear ?? this.camera.near) * distance / viewDepth;
+    const maximumDistance = distance - .35;
+    let occluded = false;
+    if (viewDepth > 0 && distance > 0 && minimumDistance < maximumDistance) {
+      this.portraitRayDirection.divideScalar(distance);
+      occluded = Boolean(this.currentTerrainQuery()?.cast(this.portraitRayOrigin,
+        this.portraitRayDirection, maximumDistance, this.sectionPlane,
+        { renderedFacesOnly: true, includeProtected: true, minimumDistance }));
+    }
+    if (label.occluded !== occluded) {
+      label.occluded = occluded;
+      label.element.dataset.occluded = String(occluded);
+    }
+  }
+
   updatePlayerLabelPositions() {
     const width = this.viewportWidth || this.canvas.clientWidth;
     const height = this.viewportHeight || this.canvas.clientHeight;
+    const now = performance.now();
+    this.labelWorldPosition ||= new THREE.Vector3();
     const entries = [];
     for (const [id, label] of this.playerLabels) {
       const object = this.playerObjects.get(id);
       let visible = Boolean(object?.group.visible && (this.isPacketNavigation ? object.marker.userData.replayVisible : object.marker.visible));
       if (visible) {
-        object.marker.getWorldPosition(this.labelPosition);
+        object.marker.getWorldPosition(this.labelWorldPosition);
         // Marker-local metres preserve the real separation, including ghost poses;
         // its parents may exaggerate height or mirror the rendered map.
-        this.labelPosition.applyMatrix4(this.camera.matrixWorldInverse);
-        const projectedSize = portraitScreenSize(-this.labelPosition.z, height, this.camera);
+        this.labelPosition.copy(this.labelWorldPosition).applyMatrix4(this.camera.matrixWorldInverse);
+        const viewDepth = -this.labelPosition.z;
+        const projectedSize = portraitScreenSize(viewDepth, height, this.camera);
         const size = this.isPacketNavigation ? Math.max(22, projectedSize) : projectedSize;
         this.labelPosition.applyMatrix4(this.camera.projectionMatrix);
         const { x, y, z } = this.labelPosition;
-        visible = Number.isFinite(x + y + z) && z >= -1 && z <= 1 && Math.abs(x) < 1 && Math.abs(y) < 1;
+        // Navigation heads survive the follow camera's near clipping; terrain
+        // and the 3D marker may be clipped there, but the player's cue must not.
+        const inDepth = this.isPacketNavigation ? viewDepth > 0 && viewDepth <= this.camera.far : z >= -1 && z <= 1;
+        visible = Number.isFinite(x + y + z) && inDepth && Math.abs(x) < 1 && Math.abs(y) < 1;
         if (visible) {
+          this.updatePlayerPortraitOcclusion(label, this.labelWorldPosition, viewDepth, now);
           entries.push({ id, x: (x + 1) * width / 2, y: (1 - y) * height / 2,
             pos: this.isPacketNavigation ? null : object.marker.position.toArray(), size, label });
           continue;
         }
       }
+      label.nextOcclusionCheck = 0;
       label.element.hidden = true;
       if (label.leader) label.leader.hidden = true;
     }
@@ -1230,7 +1257,7 @@ export class TrailScene {
         fallback.textContent = Array.from(nickname)[0] || "?";
         portrait.append(image, fallback);
         ring.append(portrait);
-        members.set(entry.id, { image, fallback });
+        members.set(entry.id, { element: portrait, image, fallback });
       }
       element.title = nicknames.join(" · ");
       group = { key, element, ring, count, names, leader, members, nicknames };
@@ -1238,6 +1265,7 @@ export class TrailScene {
       this.playerGroups.set(key, group);
     }
     for (const [id, member] of group.members) {
+      member.element.dataset.occluded = String(this.playerLabels.get(id)?.occluded === true);
       const url = this.playerPortraits.get(id) || null;
       const token = url || "";
       if (member.image.dataset.assetUrl === token) continue;
@@ -1283,8 +1311,6 @@ export class TrailScene {
     if (next === null ? this.followTargetId == null : next === this.followTargetId) return;
     this.clearMapLootFocus();
     this.followTargetId = next;
-    if (this.followOcclusion) this.followOcclusion.value.w = 0;
-    this.followOcclusionModules?.reset();
     if (this.sectionPlane) this.sectionPlane.footing.value.w = 0;
     this.surveyPreset = null;
     ++this.cameraSelectionRevision;
@@ -1451,7 +1477,7 @@ export class TrailScene {
     }
 
     const fixedFollow = this.isPacketNavigation;
-    const terrain = this.currentTerrainQuery();
+    this.currentTerrainQuery();
     const context = this.followViewContext();
     const viewMode = context.axisFollow ? "axis" : context.interior ? "interior" : "exterior";
     if (viewMode !== this.followViewMode || context.defaultDistance !== this.followDefaultDistance) {
@@ -1491,21 +1517,16 @@ export class TrailScene {
     if (!manual) { this.followAzimuth = result.azimuth; this.followPitch = result.pitch; }
     this.camera.position.copy(result.position);
     this.camera.lookAt(result.target);
-    if (this.followOcclusion) {
-      this.camera.updateWorldMatrix(true, false);
-      const subject = this.followOcclusion.value;
-      subject.set(this.followAnchor.x, this.followAnchor.y, this.followAnchor.z, 1).applyMatrix4(this.camera.matrixWorldInverse);
-      // Match the building cut used by this frame before finding whole objects.
-      if ((fixedFollow || context.axisFollow) && section) {
-        const back = result.position, target = result.target;
-        orientSectionPlane(section, back.x - target.x, back.z - target.z, back);
-      }
-      const halfFov = THREE.MathUtils.degToRad(this.camera.getEffectiveFOV() / 2);
-      const shortAxis = Math.min(1, this.camera.aspect);
-      const radius = THREE.MathUtils.clamp(-subject.z * Math.tan(halfFov) * shortAxis * .5, 1.75, 9);
-      const hidden = this.followOcclusionModules?.update({ query: terrain, camera: this.camera,
-        anchor: this.followAnchor, section, radius, deltaSeconds });
-      subject.w = hidden ? radius : 0;
+    this.camera.updateWorldMatrix(true, false);
+    // Clear only the immediate camera foreground, never the full path to a
+    // player. GPU near clipping covers every surface without ray-sampling gaps
+    // or deleting a whole merged terrain renderer. Close indoor views keep
+    // the player comfortably beyond the plane; no camera push or edge fade.
+    const depth = -this.followTmp.copy(this.followAnchor).applyMatrix4(this.camera.matrixWorldInverse).z;
+    this.followForegroundNear = fixedFollow ? Math.max(0.08, Math.min(6, depth * 0.2)) : 0.08;
+    if ((fixedFollow || context.axisFollow) && section) {
+      const back = result.position, target = result.target;
+      orientSectionPlane(section, back.x - target.x, back.z - target.z, back);
     }
     // OrbitControls 目标同步：退出跟随时无缝交还。
     this.controls.target.copy(result.target);
@@ -1523,7 +1544,28 @@ export class TrailScene {
     orientSectionPlane(section, -direction.x, -direction.z, this.camera.position);
   }
 
-  /** The marker shares terrain depth through the local foreground fade. */
+  renderMapFrame() {
+    // Use the same near plane for opaque depth, fog/water and the main pass.
+    // Restore it even on a WebGL error: orbit, item-focus snapshots, picking
+    // and DOM portraits must never inherit this render-only foreground cut.
+    const originalNear = this.camera.near;
+    const near = this.isPacketNavigation && this.followTargetId != null
+      && Number.isFinite(this.followForegroundNear) ? this.followForegroundNear : originalNear;
+    this.lastRenderedNear = near;
+    const changed = near !== originalNear;
+    try {
+      if (changed) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
+      this.fogDepthPass.render({ renderer: this.renderer, scene: this.scene, camera: this.camera,
+        fogEntries: this.worldRenderer.entries.values(), depthEntries: this.waterDepthEntries,
+        hiddenRoots: [this.trailRoot, this.gridRoot, this.communityOverlay?.root, this.mapLootOverlay?.root, this.itemEventOverlay?.root].filter(Boolean) });
+      if (this.renderFailure || this.contextLost) return;
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      if (changed) { this.camera.near = originalNear; this.camera.updateProjectionMatrix(); }
+    }
+  }
+
+  /** Geometry markers retain real depth; DOM portraits remain visible above it. */
   applyFollowMarkerOverlay() {
     for (const entry of this.playerObjects.values()) {
       entry.marker.traverse((node) => {
@@ -1729,7 +1771,6 @@ export class TrailScene {
       const visible = this.terrainRoot.children.filter(group => group.visible);
       if (this.enclosureContext?.root?.visible && this.enclosureContext.root.userData.loaded) visible.push(this.enclosureContext.root);
       this.followTerrain.setRoots(visible);
-      this.followOcclusionModules?.setRoots(visible);
       this.followTerrainDirty = false;
       this.followRig.invalidate();
     }
@@ -1972,7 +2013,6 @@ export class TrailScene {
 
   applyLayerVisibility() {
     this.syncMapLootContext();
-    this.followOcclusionModules?.dispose();
     this.followTerrain?.dispose?.();
     this.followTerrainDirty = true;
     this.sourceWater?.setSegment(this.activeSegment);
@@ -2423,7 +2463,6 @@ export class TrailScene {
     this.contextListeners = [];
     this.resizeObserver.disconnect();
     this.setFollowTarget(null);
-    this.followOcclusionModules?.dispose();
     this.followTerrain?.dispose();
     for (const [target, name, handler] of this.followListeners || []) target.removeEventListener(name, handler);
     this.followListeners = [];

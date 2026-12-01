@@ -87,40 +87,67 @@ function fixture() {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test("navigation follow keeps the course axis while hiding whole foreground modules", () => {
+test("navigation follow keeps its course axis and clears only the immediate six-metre camera foreground", () => {
   const f = fixture(), { scene } = f;
   try {
     scene.mapPack.gameBuildId = "26542162";
     scene.trace.manifest.positionAuthority = "photon-character-hip";
-    scene.followOcclusion = { value: new THREE.Vector4(0, 0, 0, 0) };
     f.player("a"); scene.setTime(0); scene.setFollowTarget("a");
     scene.updateFollowCamera(1/60);
     assert.equal(f.rigCalls.at(-1).options.fixedFollow, true);
-    const point = scene.followOcclusion.value;
-    assert.ok(point.z < -50 && Math.hypot(point.x, point.y) < .001 && point.w === 0);
+    assert.equal(scene.followForegroundNear, 6);
+    assert.equal(scene.camera.near, .08, "the render-only cut must not leak into view snapshots or portraits");
     const cameraBefore = scene.camera.position.clone();
-    let resets = 0;
-    scene.followOcclusionModules = {
-      update({ query, camera, anchor, radius, deltaSeconds }) {
-        assert.equal(query, scene.followTerrain);
-        assert.equal(camera, scene.camera);
-        assert.equal(anchor, scene.followAnchor);
-        assert.ok(radius > 0);
-        assert.equal(deltaSeconds, 1/60);
-        return 2;
-      },
-      reset() { resets++; },
-    };
+    scene.followTerrain.castAll = () => { throw Error("must not search the full sight line to erase terrain"); };
     scene.updateFollowCamera(1/60);
-    assert.ok(point.w > 0, "activate module hiding only after an obstruction");
     assert.ok(scene.camera.position.equals(cameraBefore), "an obstruction must never move the fixed camera");
-    const width = point.w;
     scene.camera.aspect = .45;
     scene.updateFollowCamera(1 / 60);
-    assert.ok(point.w < width, "the detection region stays local on portrait displays");
+    assert.equal(scene.followForegroundNear, 6, "the same near distance applies across the entire viewport");
     scene.setFollowTarget(null);
-    assert.equal(point.w, 0);
-    assert.equal(resets, 1, "leaving follow restores hidden modules");
+    assert.equal(scene.camera.near, .08);
+  } finally { f.cleanup(); }
+});
+
+test("near foreground clipping is shared by water depth and the main pass, then restored even after rendering errors", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    f.player("a"); scene.trace.manifest.positionAuthority = "photon-character-hip";
+    scene.setFollowTarget("a"); scene.updateFollowCamera(1/60);
+    scene.worldRenderer.entries = new Map();
+    const original = scene.camera.projectionMatrix.clone(), inverse = scene.camera.projectionMatrixInverse.clone();
+    const nearValues = [];
+    scene.fogDepthPass = { render({camera}) { nearValues.push(camera.near); } };
+    scene.renderer = { render(world, camera) {
+      nearValues.push(camera.near);
+      assert.ok(new THREE.Vector3(0, 0, -5).applyMatrix4(camera.projectionMatrix).z < -1);
+      assert.ok(new THREE.Vector3(0, 0, -7).applyMatrix4(camera.projectionMatrix).z > -1,
+        "geometry farther than six metres is retained even when it blocks a player");
+    } };
+    scene.renderMapFrame();
+    assert.deepEqual(nearValues, [6,6]); assert.equal(scene.lastRenderedNear, 6);
+    assert.equal(scene.camera.near, .08);
+    assert.ok(scene.camera.projectionMatrix.equals(original));
+    assert.ok(scene.camera.projectionMatrixInverse.equals(inverse));
+    scene.renderer.render = () => { throw Error("WebGL lost"); };
+    assert.throws(() => scene.renderMapFrame(), /WebGL lost/);
+    assert.equal(scene.camera.near, .08); assert.ok(scene.camera.projectionMatrix.equals(original));
+    scene.renderer.render = () => {};
+    scene.setFollowTarget(null); scene.renderMapFrame();
+    assert.equal(scene.lastRenderedNear, .08, "orbit and item focus never inherit a previous six-metre cut");
+  } finally { f.cleanup(); }
+});
+
+test("close indoor navigation reduces the foreground cut to keep the tracked player beyond it", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    f.player("a"); scene.trace.manifest.positionAuthority = "photon-character-hip";
+    scene.setFollowTarget("a");
+    scene.followRig.update = anchor => ({ position: anchor.clone().add(new THREE.Vector3(0,0,4)),
+      target: anchor.clone(), azimuth: 0, pitch: 0 });
+    scene.updateFollowCamera(1/60);
+    assert.ok(Math.abs(scene.followForegroundNear - .8) < 1e-6);
+    assert.equal(scene.camera.position.distanceTo(scene.followAnchor), 4, "clipping never moves the camera");
   } finally { f.cleanup(); }
 });
 
@@ -423,11 +450,9 @@ test("outside Kiln axis following cuts the near half while retaining inward-faci
       interiorReferenceSource: "source-model-axis", interiorReference: [0,0,0] }] };
     scene.facadeState = { available: true, visible: false };
     scene.trace.manifest.positionAuthority = "photon-character-hip";
-    scene.followOcclusion = { value: new THREE.Vector4() };
     scene.followRig = new SpectatorCamera({ THREE, query: scene.followTerrain });
     const player = f.player("inside", { segment: 4 });
     player.marker.position.set(25,80,0);
-    let checked = 0;
     const verify = section => {
       assert.equal(section.keepContactWall, false);
       assert.equal(section.footing.value.w, 3, "keep the local contact exception enabled");
@@ -439,17 +464,15 @@ test("outside Kiln axis following cuts the near half while retaining inward-faci
       assert.equal(cutsSectionPoint(section, new THREE.Vector3(24.8,79.9,0), new THREE.Vector3(-1,0,0)), false,
         "the player's immediate supporting face is retained");
     };
-    scene.followOcclusionModules = { setRoots() {}, reset() {}, update({ section }) { verify(section); checked++; return 0; } };
     scene.setFollowTarget("inside"); scene.updateFollowCamera(1/60);
     assert.ok(scene.camera.position.x > player.marker.position.x, "the camera sits outside the player, facing the axis");
-    assert.ok(checked > 0, "occlusion queries receive the same corrected cut");
+    verify(scene.sectionPlane);
     scene.updateSectionPlane(); verify(scene.sectionPlane);
 
     // Leaving Pipe restores the established contact-wall policy for other
     // automatic interior views instead of leaking the Kiln-specific choice.
     scene.mapPack.layers[1].name = "Temple_Segment";
     scene.mapPack.mapEnclosures.enclosures[0].sourceModelName = "Temple Structure Outer";
-    scene.followOcclusionModules = { setRoots() {}, reset() {}, update() { return 0; } };
     scene.updateFollowCamera(1/60);
     assert.equal(scene.sectionPlane.keepContactWall, true);
   } finally { f.cleanup(); }

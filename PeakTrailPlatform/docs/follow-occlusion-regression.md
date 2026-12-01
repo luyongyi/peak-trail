@@ -1,55 +1,28 @@
-# Follow occlusion: preserve continuous terrain
+# Navigation foreground and player visibility
 
-The 2026-12-01 shore recording exposed rectangular holes down to the water and
-vegetation left floating above them. The old nine-ray footprint grew to nine
-metres with camera distance. Any hit removed the entire original renderer and
-all of its material primitives. Native generated terrain chunks therefore
-disappeared along with ordinary foreground rocks.
+Navigation keeps distant terrain intact, even when it blocks a player. A player's DOM portrait remains visible above the canvas and uses 45% opacity when solid rendered terrain lies between that player and the camera.
 
-The fix keeps whole-object hiding for bounded, independent foreground objects:
+## Current rendering policy
 
-- Compute each source instance's bounds from its actual drawn index ranges,
-  unioning its material primitives. Ignore unused positions in shared Unity
-  static-batch buffers. Cache this work per primitive during loading.
-- Preserve sources with missing/invalid bounds or either native horizontal
-  extent over 12 metres. Height alone does not protect narrow foreground tree
-  trunks. This is a conservative limit on whole-renderer removal, not a
-  claim that every renderer represents one physical object.
-- Preserve every primitive of a source within 1.5 metres of the followed
-  position. Restore a hidden source immediately when it enters this contact
-  region, even between the usual 15 Hz occlusion updates.
-- Limit the nine-ray footprint to 1.25 metres around the avatar. Camera
-  distance, position and heading are unchanged.
-- Alpha-cutout, alpha-hashed, translucent and verified foliage surfaces cannot
-  independently trigger removal: a triangle hit cannot distinguish a visible
-  leaf from a transparent texture pixel. Their material slots still disappear
-  together with a confirmed solid owner.
+During packet-navigation follow, clear only the immediate camera foreground:
 
-The original Kiln facade and half-section policies remain separate. Large
-terrain stays visible; this policy deliberately does not promise to expose
-every path through a merged terrain renderer by deleting it.
+- Render with a near plane of min(6 metres, player view depth × 0.2), with a minimum of 0.08 metres. Close indoor views therefore retain their subject.
+- Use GPU geometric clipping across the entire viewport. There is no sampled hole, edge fade, camera push, or deletion of a whole source renderer. A model crossing the near plane keeps its farther portion.
+- Use the same temporary near plane for fog/water depth and the main pass. Restore the original projection in finally, including after rendering failures. Orbit, free camera, item-focus snapshots and DOM projections cannot inherit this temporary cut.
+- Keep the existing Kiln facade and half-section policy independent.
 
-## Validation
+TrailScene no longer instantiates FollowOcclusionModules or passes followOcclusion to geometry loading. Its old full-sight-line renderer masks and bounds work are not part of the navigation runtime. Section-only loading still needs its own geometry wrappers and source-module bounds.
 
-Using build 26542162 / Level_118, the same 983 recorded positions and fixed
-follow camera were run against the original and modified geometry pipelines.
-The original code hid sources wider than 20 metres in 983/983 samples and
-contact sources in 875/983 samples. The fix did neither, and no solid geometry
-remaining after hiding blocked the centre ray in these samples.
-Representative original removals included 31.75 × 14.03 × 54.11 metre and
-30.46 × 8.74 × 32.67 metre native generated rock chunks. Thirty-six samples
-still hid eligible narrow foreground objects, at most two per sample.
+## Portraits
 
-A separate cached Level_109 shore check used 464 synthetic standing positions
-on real triangles. The old policy produced 1,415 oversized and 873 contact
-module removals (categories can overlap); the preliminary conservative policy
-produced neither. This secondary check is synthetic coverage, not the user's
-exact camera view; the final horizontal-only limit was checked on all 983
-recorded Level_118 positions and visually at the narrow-tree obstruction.
+Each screen-visible player is checked at most 10 times per second against the existing terrain BVH. This query only changes the portrait's opacity; it never changes geometry or camera placement. It respects actual rendered near depth (converted to distance along an oblique ray), sections, material culling and visibility. It stops 0.35 metres before the player to exclude immediate contact. Transparent and alpha-cutout foliage is not treated as a solid wall because a triangle hit cannot distinguish a leaf from a transparent texture pixel.
 
-Regression tests cover a broad sand base, a shared floor/lip source, unrelated
-side rocks, a small solid with a translucent slot, shared protection, immediate
-contact restoration, coordinate transforms and missing metadata. Loader tests
-include unused faraway vertices, multiple material primitives and reflected
-instances. Terrain-query tests retain side-culling/near-plane checks and verify
-that transparent foliage cards do not trigger whole-renderer hiding.
+Clear portraits retain their original colour and opacity. Occluded portraits transition to 45% opacity; their labels remain mounted and clickable. Navigation portraits inside the foreground clip are also retained. Behind-camera, offscreen and beyond-far players still obey ordinary viewport limits. Existing overlapping portrait layout and per-member historical grouping are unchanged.
+
+## Why full-source hiding was retired
+
+The 2026-12-01 Level_118 shore recording exposed rectangular holes down to the water and vegetation left floating above them. The old footprint grew to nine metres with camera distance. Any ray hit removed the entire original renderer and all its material slots, including native generated terrain chunks.
+
+At the same 983 recorded positions, the original code hid sources wider than 20 metres in every sample and contact sources in 875 samples. Typical removed chunks measured 31.75 × 14.03 × 54.11 metres and 30.46 × 8.74 × 32.67 metres. A conservative bounds/contact filter fixed those holes, but still relied on discrete rays and whole-renderer decisions. The selected approach replaces that mechanism with deterministic foreground clipping and persistent portraits.
+
+Regression tests cover shared depth/main near planes, restoration after WebGL errors and follow exit, near/far clipping, close indoor views, fixed camera placement and the existing Kiln section. Portrait tests cover every player, oblique rays, near-clip survival, throttling, sections, source materials and independent opacity within historical groups.
