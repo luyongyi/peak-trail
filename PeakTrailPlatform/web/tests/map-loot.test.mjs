@@ -337,3 +337,32 @@ test("capybaras have their own default-on animal filter and never join fixed-ite
   assert.equal(f.elements.mapLootAnimalTypes.children[0].children[0].checked, false);
   f.panel.dispose();
 });
+
+test("zombie presets default on only in their chapter and explain the horizontal reference in both languages", async () => {
+  const previous = getLocale(); setLocale("zh-CN", { persist: false });
+  // The loader's source authentication has separate tests. This fixture starts
+  // at its normalized output to exercise panel filters and localized metadata.
+  const source = normalizeMapLoot(catalog(), pack());
+  source.types.push({ id: "animal-mushroom-zombie", category: "animal", name: "小僵尸预设点", nameEn: "Mushroom zombie spawn" });
+  source.markers.push({ ...marker("zombie", "animal-mushroom-zombie", 1, "roots"), category: "animal", warningRadius: 20 });
+  const f = fixture(async () => source);
+  try {
+    f.panel.sync(); await settle();
+    assert.equal(f.elements.mapLootAnimalSection.hidden, true);
+    f.context = { ...f.context, stageIndex: 1 }; f.panel.sync();
+    assert.equal(f.elements.mapLootAnimalSection.hidden, false);
+    assert.equal(f.elements.mapLootAnimalTypes.children[0].children[0].checked, true);
+    assert.match(f.elements.mapLootStatus.textContent, /20 米水平参考/);
+    assert.match(f.overlays.at(-1).markers.find(marker => marker.id === "zombie").warningNote, /三维距离、视线及朝向/);
+    setLocale("en", { persist: false });
+    assert.equal(f.elements.mapLootAnimalTypes.children[0].children[2].textContent, "Mushroom zombie spawn");
+    assert.match(f.elements.mapLootStatus.textContent, /Possible spawn.*20 m horizontal guide/);
+    const checkbox = f.elements.mapLootAnimalTypes.children[0].children[0];
+    checkbox.checked = false; f.elements.mapLootAnimalTypes.dispatch("change", checkbox);
+    assert.doesNotMatch(f.elements.mapLootStatus.textContent, /horizontal guide/);
+    assert.equal(f.overlays.at(-1).types.has("animal-mushroom-zombie"), false);
+    f.context = { ...f.context, stageIndex: 0 }; f.panel.sync();
+    f.context = { ...f.context, stageIndex: 1 }; f.panel.sync();
+    assert.equal(f.elements.mapLootAnimalTypes.children[0].children[0].checked, false);
+  } finally { f.panel.dispose(); setLocale(previous, { persist: false }); }
+});

@@ -19,6 +19,11 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
     const element = root.createElement(tag); if (className) element.className = className;
     if (text !== undefined) element.textContent = text; return element;
   }
+  function warningNote(marker) {
+    if (marker?.type !== "animal-mushroom-zombie" || !Number.isFinite(marker.warningRadius)) return "";
+    return tr(`随机预设点 · 红圈为 ${marker.warningRadius} 米水平参考；唤醒还取决于三维距离、视线及朝向。`,
+      `Possible spawn · ${marker.warningRadius} m horizontal guide; waking also depends on 3D distance, line of sight and gaze.`);
+  }
   function apply() {
     const context = getContext();
     const valid = context.enabled && source && context.mapPack?.mapPackId === source.mapPackId;
@@ -27,7 +32,8 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
       const colors = new Map((source?.types || []).map(type => [type.id, type.color]));
       const names = new Map((source?.types || []).map(type => [type.id, lootTypeName(type)]));
       appliedMarkers = valid ? lootForLayers(source.markers, context.layers || context.mapPack.layers, context.stageIndex ?? null)
-        .map(marker => ({ ...marker, name: names.get(marker.type) || marker.name, color: colors.get(marker.type) })) : [];
+        .map(marker => ({ ...marker, name: names.get(marker.type) || marker.name, color: colors.get(marker.type),
+          warningNote: warningNote(marker) })) : [];
       appliedSource = source; appliedKey = key;
     }
     getScene()?.setMapLoot({ mapPackId: valid ? source.mapPackId : null, enabled: Boolean(valid && enabled),
@@ -52,6 +58,8 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
           `${context.stageIndex == null ? 'Whole map' : 'Current chapter'} · ${formatNumber(visible)} / ${formatNumber(markers.length)} shown`)
           : tr("当前分区没有已确认的地图标记", "No verified markers in this chapter."))
       + (!error && !pending && source?.itemCoverage === "partial" ? tr("\n此版本仍有部分物品点待整理", "\nSome item sites for this version are still being documented.") : "");
+    const zombie = enabled && selected.has("animal-mushroom-zombie") ? markers.find(marker => marker.type === "animal-mushroom-zombie") : null;
+    if (zombie) elements.mapLootStatus.textContent += `\n${warningNote(zombie)}`;
     elements.mapLootRetry.hidden = !error;
     elements.mapLootEnabled.disabled = !source;
     elements.mapLootAll.disabled = elements.mapLootNone.disabled = !source;
@@ -64,7 +72,8 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
         if (!count) continue;
         const label = make("label", "map-loot-type");
         const displayName = lootTypeName(type);
-        label.title = displayName;
+        const note = warningNote(markers.find(marker => marker.type === type.id));
+        label.title = note ? `${displayName} · ${note}` : displayName;
         label.style.setProperty("--loot-color", type.color || lootTypeStyle(type.id, type.category).color);
         const input = make("input"); input.type = "checkbox"; input.checked = selected.has(type.id); input.value = type.id;
         input.setAttribute("aria-label", displayName);

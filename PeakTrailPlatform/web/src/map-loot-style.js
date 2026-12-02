@@ -1,6 +1,7 @@
 // Kept free of renderer dependencies so the filter legend can use the same
 // colors before the map's Three.js modules have loaded.
 export const MAP_LOOT_MAX_BEAM_HEIGHT = 14;
+export const MAP_LOOT_ZOMBIE_ICON_URL = new URL("./map-markers/mushroom-zombie.png", import.meta.url).href;
 
 export const LOOT_TYPE_STYLES = Object.freeze({
   chest: Object.freeze({ color: "#efbc62", beamHeight: 12, beamWidth: 1.65, kind: "chest" }),
@@ -20,6 +21,7 @@ export const LOOT_TYPE_STYLES = Object.freeze({
   item_piton: Object.freeze({ color: "#c1ccdb", beamHeight: 9, beamWidth: 1.2, kind: "item" }),
   animal: Object.freeze({ color: "#f2ba91", beamHeight: 12, beamWidth: 1.6, kind: "animal" }),
   animal_capybara: Object.freeze({ color: "#f2ba91", beamHeight: 12, beamWidth: 1.6, kind: "animal" }),
+  animal_mushroom_zombie: Object.freeze({ color: "#ed7169", beamHeight: 9, beamWidth: 1.4, kind: "zombie" }),
 });
 
 const CHEST_COLORS = ["#efbc62", "#a8a0ef", "#ee9a82", "#8ccddd", "#b3cf85"];
@@ -38,5 +40,5 @@ export function lootTypeStyle(type, category = "item", explicitColor = null) {
   const supplied = explicitColor ?? descriptor?.color;
   const color = typeof supplied === "string" && /^#[\da-f]{6}$/i.test(supplied)
     ? supplied : known?.color ?? (kind === "animal" ? base.color : (kind === "chest" ? CHEST_COLORS : ITEM_COLORS)[hash % 5]);
-  return { ...base, color, kind };
+  return { ...base, color, kind: known?.kind ?? kind };
 }

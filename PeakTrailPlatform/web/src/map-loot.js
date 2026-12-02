@@ -38,6 +38,7 @@ export function normalizeMapLoot(raw, mapPack) {
     const type = definitions.get(marker?.type);
     const layer = layers.get(marker?.layerId);
     const global = marker?.scope === "global";
+    const zombie = marker?.type === "animal-mushroom-zombie";
     if (!type || marker.category !== type.category || typeof marker.id !== "string" || !marker.id || marker.id.length > 180
         || ids.has(marker.id) || !Array.isArray(marker.pos) || marker.pos.length !== 3
         || !marker.pos.every(value => Number.isFinite(value) && Math.abs(value) <= 100000)
@@ -51,6 +52,22 @@ export function normalizeMapLoot(raw, mapPack) {
             || !layer || layer.segment !== marker.segment
             || marker.source?.geometrySha256 && marker.source.geometrySha256 !== layer.geometrySha256)
         || marker.source?.sceneSha256 && marker.source.sceneSha256 !== entry.sourceSceneSha256) return null;
+    // These are authenticated spawn candidates, not live enemy locations. A
+    // horizontal warning ring visualizes the prefab's 3D wake-up distance;
+    // visibility and player look direction still determine actual activation.
+    if (zombie ? global || marker.category !== "animal" || marker.placement !== "randomized-candidate"
+      || String(layer?.biome).toLowerCase() !== "roots"
+      || marker.source?.sourceKind !== "serialized-scene-component"
+      || marker.source.component !== "MushroomZombieSpawner"
+      || marker.source.geometrySha256 !== layer?.geometrySha256
+      || !hashPattern.test(marker.source.geometrySha256 || "")
+      || !Number.isFinite(marker.warningRadius) || marker.warningRadius <= 0 || marker.warningRadius > 100
+      || marker.warningRadius !== marker.source.conditions?.distanceBeforeWakeup
+      || marker.source.conditions?.distanceMetric !== "three-dimensional"
+      || marker.source.conditions?.requiresLineOfSight !== true
+      || !Number.isFinite(marker.source.conditions?.lookAngleBeforeWakeup)
+      || marker.source.conditions.lookAngleBeforeWakeup <= 0 || marker.source.conditions.lookAngleBeforeWakeup > 180
+      : marker.warningRadius !== undefined) return null;
     if (marker.source?.sourceKind === "serialized-scene-component") {
       const source = marker.source;
       const reward = marker.type === "item-scout-statue-reward";

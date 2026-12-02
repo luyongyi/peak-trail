@@ -8,19 +8,65 @@ import { readVerifiedMapBuild, readVerifiedMapManifest } from "./verified-map-in
 const hashPattern = /^[a-f0-9]{64}$/;
 const packPattern = /^sha256-[a-f0-9]{64}$/;
 
-async function readSurvey(path, limit) {
+async function readSurvey(path, limit, parse = true) {
   const file = await lstat(path);
   if (!file.isFile() || file.isSymbolicLink()) throw new Error("Map supply survey must be a regular file");
   if (file.size > limit) throw new Error("Map supply survey exceeds size limit");
   const body = await readFile(path);
   if (body.length > limit) throw new Error("Map supply survey exceeds size limit");
-  return { raw: JSON.parse(body.toString("utf8")), body };
+  return { raw: parse ? JSON.parse(body.toString("utf8")) : null, body };
 }
 
 /** Legacy surveys and independently verified per-map chunks share one reader. */
 export async function readMapLootSource(directory, build) {
   if (!/^[1-9]\d{0,19}$/.test(String(build))) throw new Error("Invalid supply survey build");
-  return await readNativeMapLootSource(directory, build) || readVerifiedMapLootSource(directory, String(build));
+  const original = await readNativeMapLootSource(directory, build) || await readVerifiedMapLootSource(directory, String(build));
+  return original ? withNativeHazards(directory, String(build), original) : null;
+}
+
+/** Additional current-build NPC surveys never borrow another build's rules. */
+async function withNativeHazards(directory, build, original) {
+  const path = resolve(directory, `hazards.${build}.json`);
+  let input;
+  try { input = await readSurvey(path, 32 * 1024 * 1024); }
+  catch (error) { if (error.code === "ENOENT") return original; throw error; }
+  const { raw, body } = input;
+  const digest = createHash("sha256").update(body).digest("hex");
+  if (raw.schemaVersion !== 1 || String(raw.gameBuildId) !== build
+    || raw.source?.kind !== "serialized-scene-hazard-survey"
+    || !Array.isArray(raw.maps) || raw.maps.length !== original.raw.maps.length
+    || !Array.isArray(raw.types) || raw.types.length !== 1
+    || raw.types[0]?.id !== "animal-mushroom-zombie" || raw.types[0].category !== "animal")
+    throw new Error("Invalid native hazard survey identity");
+  const entries = new Map();
+  for (const entry of raw.maps) {
+    const base = original.raw.maps.filter(item => item.mapPackId === entry?.mapPackId);
+    if (!packPattern.test(entry?.mapPackId || "") || entries.has(entry.mapPackId) || base.length !== 1
+      || entry.sceneName !== base[0].sceneName || entry.mapSlot !== base[0].mapSlot
+      || entry.sourceSceneSha256 !== base[0].sourceSceneSha256
+      || !Array.isArray(entry.layers) || !Array.isArray(entry.markers)
+      || entry.markers.length > 5000 || entry.markers.some(marker => marker.type !== "animal-mushroom-zombie"))
+      throw new Error("Native hazard survey map identity mismatch");
+    entries.set(entry.mapPackId, entry);
+  }
+  const hazardCoverage = typeof raw.source.hazardCoverage === "string" ? raw.source.hazardCoverage : "Authenticated mushroom zombie spawn candidates; not live enemy state.";
+  return { raw: { ...original.raw, source: { ...original.raw.source, hazardCoverage } }, async readMap(mapPackId) {
+    const extra = entries.get(mapPackId);
+    if (!extra) return null;
+    // Preserve the publisher's second-pass source check: changes during
+    // staging must abort instead of silently mixing two hazard revisions.
+    const current = await readSurvey(path, 32 * 1024 * 1024, false);
+    if (createHash("sha256").update(current.body).digest("hex") !== digest)
+      throw new Error("Native hazard survey changed during publication");
+    const base = await original.readMap(mapPackId);
+    const map = base?.maps?.find(item => item.mapPackId === mapPackId);
+    const identity = layer => ({ id: layer.id, segment: layer.segment, geometrySha256: layer.geometrySha256 });
+    if (!map || !Array.isArray(map.layers) || !isDeepStrictEqual(map.layers.map(identity), extra.layers.map(identity))
+      || base.types.some(type => type.id === "animal-mushroom-zombie"))
+      throw new Error("Native hazard survey layer/type mismatch");
+    return { ...base, source: { ...base.source, hazardCoverage }, types: [...base.types, ...raw.types],
+      maps: [{ ...map, markers: [...map.markers, ...extra.markers] }] };
+  } };
 }
 
 async function readNativeMapLootSource(directory, build) {
@@ -139,7 +185,7 @@ export async function publicMapLootChunk(surveySource, manifest) {
   if (!normalized) throw new Error(`Map supply survey does not match ${manifest.mapPackId}`);
   const original = raw.maps.find(entry => entry.mapPackId === manifest.mapPackId);
   const source = {};
-  for (const key of ["kind", "anchor", "positions", "chestCoverage", "itemCoverage", "animalCoverage", "componentCoverage", "excluded"]) {
+  for (const key of ["kind", "anchor", "positions", "chestCoverage", "itemCoverage", "animalCoverage", "componentCoverage", "hazardCoverage", "excluded"]) {
     const value = surveySource.raw.source?.[key];
     if (typeof value === "string" && value.length <= 4096) source[key] = value;
   }

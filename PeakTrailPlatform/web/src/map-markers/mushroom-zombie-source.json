@@ -1,0 +1,217 @@
+{
+  "objectId": "MushroomZombie",
+  "prefabName": "MushroomZombie",
+  "kind": "zombie",
+  "icon": "mushroom-zombie.png",
+  "source": {
+    "file": "resources.assets",
+    "pathId": 3830
+  },
+  "portraitKind": "original-npc-head-mature-reference",
+  "portraitLimitations": "Source head/eyes/skin and mature head mushrooms; not recorded growth or attack pose",
+  "distanceBeforeWakeup": 20.0,
+  "distanceToEnable": 40.0,
+  "gameBuildId": "26542162",
+  "assemblySha256": "a3643f11dc444d86491270b224c0a0caf9126a10b26731feb97fc85ad1d82038",
+  "resourcesSha256": "4132cfbb2a2c859708a448b79265002a3b335c81a2a4604be869709c2959afcc",
+  "exporterSha256": "67486a2e38ab3cedf73b4b4472e70dba75a65bdcebe89d663d9ee5b9fdf88c14",
+  "previewSha256": "268a5927b15fe45bbd88ed8bdbab5722b3a6cf0367518302f50385c53c9e5db4",
+  "bytes": 11923,
+  "previewRendererSha256": "aaa082278bae96fd5f77a84aa752540539dd3c4f379731b0f005105de0739be5",
+  "colorCorrection": {
+    "albedoBake": "ground-transition-zombie-static-uv1-v1",
+    "shader": "W/Peak_GroundTransition",
+    "materialFile": "resources.assets",
+    "materialPathId": 301,
+    "materialSha256": "ef102e234f8503c7c4efb621c7c903073155936f0859d3d179500062cb7cc7e5",
+    "shaderSha256": "5135b9ccf373af22ce2249d29c924ac36ff6bfb0b24d2f08f150f875e08c2098",
+    "layerColorProperties": [
+      "_Color1",
+      "_Color21",
+      "_Color3"
+    ],
+    "layerUv": [
+      0,
+      0
+    ],
+    "layerSamples": [
+      {
+        "property": "_Texture1",
+        "file": "resources.assets",
+        "pathId": 797,
+        "name": "A_Paint_03",
+        "sha256": "1bf18a5da0f28537a2aa0255641a258a51e62b5349ef4ed4d843e27a7e795e13",
+        "colorSpace": 1,
+        "filterMode": 1,
+        "wrapU": 0,
+        "wrapV": 0,
+        "sampleLinear": 0.26225065752969623
+      },
+      {
+        "property": "_Texture2",
+        "file": "resources.assets",
+        "pathId": 986,
+        "name": "A_Texture 33",
+        "sha256": "a25eccb8a740104a2bc63a276dfd9cdd50a658bdfffa3ef896a1823a0cb02c15",
+        "colorSpace": 1,
+        "filterMode": 1,
+        "wrapU": 2,
+        "wrapV": 2,
+        "sampleLinear": 0.4910208498478356
+      },
+      {
+        "property": "_Texture3",
+        "file": "resources.assets",
+        "pathId": 742,
+        "name": "A_Leaf 2",
+        "sha256": "24f613c995e2dca082198fcd6aea88892291c10d90249849a057fdd7dea08240",
+        "colorSpace": 1,
+        "filterMode": 1,
+        "wrapU": 2,
+        "wrapV": 2,
+        "sampleLinear": 1.0
+      }
+    ],
+    "layerWeights": [
+      0.0,
+      0.0,
+      0.34117648005485535
+    ],
+    "linearBaseColor": [
+      0.7295478992779649,
+      0.49918824871708856,
+      0.36370123669834503
+    ],
+    "vertexColorEncoding": "UNorm8 linear multiplier",
+    "meshSources": [
+      {
+        "meshFile": "resources.assets",
+        "meshPathId": 1312,
+        "meshSha256": "0527f211e4583d2cafc7eb15639e5992850dd18f3aac8e55161b7978925e954f"
+      },
+      {
+        "meshFile": "resources.assets",
+        "meshPathId": 1364,
+        "meshSha256": "de0986c4d54fe78870b873319d0ced1aa1702eb8f080079a03b951b86017b065"
+      }
+    ],
+    "note": "Restored native layered mushroom albedo and vertex colors before preview rendering; stale saved _Color2 is not used by this shader.",
+    "staticControls": {
+      "_UseUV2": 1.0,
+      "_ViewDirBlend": 0.0,
+      "_VertexColorAmount": 1.0,
+      "_HueStr1": 1.0,
+      "_HueStr2": 0.0,
+      "_UV1": 1.149999976158142,
+      "_UV2": 0.9900000095367432,
+      "_UV3": 1.5099999904632568,
+      "_TopDown1On": 0.0,
+      "_TopDown2On": 0.0,
+      "_TopDown3On": 0.0,
+      "_Triplanar1On": 0.0,
+      "_Triplanar2On": 0.0,
+      "_Triplanar3On": 0.0
+    }
+  },
+  "exporterFiles": [
+    {
+      "file": "export-world-assets.py",
+      "sha256": "67486a2e38ab3cedf73b4b4472e70dba75a65bdcebe89d663d9ee5b9fdf88c14"
+    },
+    {
+      "file": "export-game-assets.py",
+      "sha256": "39d382d70deb34d8d3e479681e38e6b7550f36a10a8d2b972f83592826bd6a59"
+    },
+    {
+      "file": "render-previews.py",
+      "sha256": "aaa082278bae96fd5f77a84aa752540539dd3c4f379731b0f005105de0739be5"
+    }
+  ],
+  "unityPyVersion": "1.25.3",
+  "shaderAudit": {
+    "forwardVertexDXBCTextSha256": "49edceecc5581aeef13ca894d4dd3c3010a416509a0383222e9d9e463f11dcfa",
+    "forwardFragmentDXBCTextSha256": "69c05e5df08f827ab03ef9917f0aade129235f8fa925452e9561c669524c9854",
+    "vertexProgramIndex": 4,
+    "fragmentProgramIndex": 84,
+    "shaderColorSpace": "HDR properties stored linear; UNorm8 vertex RGB is a linear multiplier",
+    "layerSamplerBindings": {
+      "_Texture1": {
+        "texture": 0,
+        "sampler": 2
+      },
+      "_Texture2": {
+        "texture": 2,
+        "sampler": 3
+      },
+      "_Texture3": {
+        "texture": 3,
+        "sampler": 4
+      }
+    },
+    "exclusions": "No scene lighting, waterline tint, growth animation or attack state"
+  },
+  "childComponentAudit": {
+    "allSixMushroomVisualsHaveNoMonoBehaviours": true,
+    "sourceSha256": "c98c2e959acdd269ca6a1c86a8f610c79f4f2e831cde57d746dd8518a640619b"
+  },
+  "scenePrefabMaterialComparison": [
+    {
+      "prefabFile": "BuildPlayer-Level_4.sharedAssets",
+      "prefabFileSha256": "42bab986084c08adab3e4395fced4aaa022f6b25192981c8b20576689bf1dae3",
+      "prefabPathId": 11951,
+      "materialFile": "buildplayer-level_22.sharedassets",
+      "materialPathId": 387,
+      "rawMaterialSha256": "2bc3d3de2bdbad05432b0810ec951a94c33c401322e8d2832a149f5abae262f6",
+      "name": "M_Mushroom1_Poison",
+      "colorsMatchResources": true,
+      "floatsMatchResources": true,
+      "textures": [
+        {
+          "property": "_Texture1",
+          "file": "buildplayer-level_22.sharedassets",
+          "pathId": 1075,
+          "sha256": "725051b07c020c63248af6bc2b865d08c63b430be12d07c7459631ef94e9393c",
+          "pixelsMatchResources": true,
+          "originSampleLinear": 0.26225065752969623,
+          "originSampleResources": 0.26225065752969623,
+          "decodedRgbaSha256": "48b952aeecef2738a9a32f3241ffe5a8170f6668530901c4485671dcdfa7d785"
+        },
+        {
+          "property": "_Texture2",
+          "file": "buildplayer-level_22.sharedassets",
+          "pathId": 1405,
+          "sha256": "54a5395dbca590ba8be09743ab5e0f345fec974e401afe25a2d287d1f3e570b7",
+          "pixelsMatchResources": false,
+          "originSampleLinear": 0.4910208498478356,
+          "originSampleResources": 0.4910208498478356,
+          "decodedRgbaSha256": "32eafaa2333ce53374b1e2c18cadf51cfa69ea85b080b143c6c87cad97f9b5da"
+        },
+        {
+          "property": "_Texture3",
+          "file": "buildplayer-level_22.sharedassets",
+          "pathId": 974,
+          "sha256": "24f613c995e2dca082198fcd6aea88892291c10d90249849a057fdd7dea08240",
+          "pixelsMatchResources": true,
+          "originSampleLinear": 1.0,
+          "originSampleResources": 1.0,
+          "decodedRgbaSha256": "bc2927b07d5e5a542def194b9caa2331733ad916e128e6940f4cef0ded80be1f"
+        }
+      ],
+      "materialFileSha256": "ee6562f79bac93b3ffbd7a3301c295f8b99b473f52f2d1edc47fed34dd5b4628",
+      "shaderSha256": "f92588f61a7e81cf848f3e59b4cfc38fadbfd0f16f7fb029f246d4dc705a6499",
+      "shaderMatchesResources": false,
+      "d3dProgramCount": [
+        132,
+        132
+      ],
+      "d3dProgramsIdentical": true,
+      "sceneShaderPropertiesMatch": true
+    }
+  ],
+  "comparison": {
+    "changedPixels": 4337,
+    "alphaUnchanged": true,
+    "allChangedPixelsWereNeutralGrayMushrooms": true,
+    "nonMushroomModelPartsIdentical": true
+  }
+}

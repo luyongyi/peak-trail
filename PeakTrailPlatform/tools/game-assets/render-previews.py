@@ -82,6 +82,13 @@ class Renderer:
                     normal/=max(np.linalg.norm(normal),1e-12)
                     brightness=.7+.3*abs(np.dot(normal,light))
                     if role not in ("eyes","mouth","accessory"): color[:,:,:3]*=brightness
+                    # Explicitly baked zombie albedo is linear. Leave legacy
+                    # skin/eyes/outfits byte-identical to their existing previews.
+                    if (part.get('colorsSpace') == 'linear' and
+                        mat.get('sourceProperties', {}).get('albedoBake') == 'ground-transition-zombie-static-uv1-v1'):
+                        rgb = color[:,:,:3]
+                        color[:,:,:3] = np.where(rgb <= .0031308, rgb * 12.92,
+                                                1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - .055)
                     target=rgba[ymin:ymax+1,xmin:xmax+1]
                     target[area]=color[area]
                     depth[ymin:ymax+1,xmin:xmax+1][area]=z[area]

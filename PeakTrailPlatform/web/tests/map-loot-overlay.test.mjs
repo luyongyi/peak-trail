@@ -2,14 +2,16 @@ import * as i18n from "../src/i18n.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { inflateSync } from "node:zlib";
 import * as THREE from "../../vendor/three/0.180.0/build/three.module.js";
-import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT } from "../src/map-loot-style.js";
+import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL } from "../src/map-loot-style.js";
 
 const source = (await readFile(new URL("../src/map-loot-overlay.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "")
   .replace(/^export \{.*;\r?\n/gm, "")
   .replace("export class MapLootOverlay", "class MapLootOverlay");
-const MapLootOverlay = new Function("THREE", "lootTypeStyle", "MAP_LOOT_MAX_BEAM_HEIGHT", `${source}\nreturn MapLootOverlay;`)(THREE, lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT);
+const MapLootOverlay = new Function("THREE", "lootTypeStyle", "MAP_LOOT_MAX_BEAM_HEIGHT", "MAP_LOOT_ZOMBIE_ICON_URL", `${source}\nreturn MapLootOverlay;`)(THREE, lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL);
 const sceneSource = (await readFile(new URL("../src/scene.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "").replace("export class TrailScene", "class TrailScene");
 const TrailScene = new Function("THREE", "tr", "formatNumber", `${sceneSource}\nreturn TrailScene;`)(THREE, i18n.tr, i18n.formatNumber);
@@ -170,6 +172,173 @@ test("unchanged context, filter sets and fresh equal placement arrays do not upl
   assert.equal(overlay.visibleMarkers[0].name, "Latest metadata");
   overlay.setData([marker({ pos: [101, 203, 303] })]);
   assert.ok(resources.capPositions.version > versions[3]);
+  overlay.dispose();
+});
+
+test("zombie candidates use a distinct face and bounded metre-scale horizontal warning circles", () => {
+  const overlay = new MapLootOverlay(), world = new THREE.Group();
+  world.scale.z = -1; world.add(overlay.root);
+  const zombie = marker({ id: "zombie", type: "animal-mushroom-zombie", category: "animal", warningRadius: 20,
+    placement: "randomized-candidate", pos: [103, 204, 305] });
+  overlay.setData([zombie, marker({ id: "capybara", type: "animal-capybara", category: "animal" })]);
+  overlay.setContext({ origin: [100, 200, 300], heightScale: 5 });
+  const { ring, xray } = overlay.warningResources;
+  assert.equal(ring.count, 1); assert.equal(xray.count, 1);
+  assert.equal(ring.instanceMatrix, xray.instanceMatrix);
+  assert.equal(ring.geometry, xray.geometry);
+  assert.equal(overlay.resources.capKinds.getX(0), 3);
+  assert.equal(overlay.resources.capKinds.getX(1), 2);
+  assert.equal(lootTypeStyle(zombie.type, "animal").kind, "zombie");
+  assert.match(overlay.resources.cap.material.fragmentShader, /float mushroomFace/);
+  close(new THREE.Vector3().setFromMatrixPosition(matrixAt(ring)).toArray(), [3, 20.16, 5]);
+  close(new THREE.Vector3().setFromMatrixScale(matrixAt(ring)).toArray(), [20, 1, 20]);
+  world.updateMatrixWorld(true);
+  const matrix = new THREE.Matrix4().multiplyMatrices(ring.matrixWorld, matrixAt(ring));
+  close(new THREE.Vector3(1, 0, 0).applyMatrix4(matrix).toArray(), [23, 20.16, -5]);
+  close(new THREE.Vector3(0, 0, 1).applyMatrix4(matrix).toArray(), [3, 20.16, -25]);
+  assert.equal(ring.material.depthWrite, false);
+  assert.equal(xray.material.depthFunc, THREE.GreaterDepth);
+  assert.ok(xray.material.opacity < ring.material.opacity);
+  assert.ok(xray.material.opacity >= ring.material.opacity / 3, 'terrain-hidden reference must remain readable');
+  assert.ok(ring.boundingSphere.radius >= 20);
+  assert.equal(ring.frustumCulled, false);
+  const version = ring.instanceMatrix.version;
+  overlay.setData([{ ...zombie }, marker({ id: "capybara", type: "animal-capybara", category: "animal" })]);
+  assert.equal(ring.instanceMatrix.version, version, "same placement does not upload warning matrices again");
+  overlay.setData([{ ...zombie, warningRadius: 12 }]);
+  assert.ok(ring.instanceMatrix.version > version);
+  close(new THREE.Vector3().setFromMatrixScale(matrixAt(ring)).toArray(), [12, 1, 12]);
+  overlay.setContext({ activeSegment: 2 });
+  assert.equal(ring.count, 0); assert.equal(xray.count, 0);
+  overlay.setContext({ activeSegment: 1 }).setFilters({ types: [] });
+  assert.equal(ring.count, 0);
+  overlay.setFilters({ types: [zombie.type] });
+  assert.equal(ring.count, 1);
+  let geometryDisposed = 0, materialDisposed = 0;
+  ring.geometry.addEventListener("dispose", () => geometryDisposed++);
+  ring.material.addEventListener("dispose", () => materialDisposed++);
+  overlay.dispose();
+  assert.equal(geometryDisposed, 1); assert.equal(materialDisposed, 1);
+  assert.equal(overlay.warningResources, null);
+});
+
+test("warning circles ignore other types and invalid ranges, and survive a capacity rebuild", () => {
+  const overlay = new MapLootOverlay();
+  const zombie = marker({ type: "animal-mushroom-zombie", category: "animal", warningRadius: 20 });
+  overlay.setData([marker({ warningRadius: 20 }), ...[undefined, 0, -1, NaN, Infinity, 101, "20"].map((warningRadius, index) =>
+    ({ ...zombie, id: `invalid-${index}`, warningRadius }))]);
+  assert.equal(overlay.warningResources, null);
+  overlay.setData([zombie]);
+  const first = overlay.warningResources;
+  let disposed = 0; first.ring.geometry.addEventListener("dispose", () => disposed++);
+  overlay.setData(Array.from({ length: 65 }, (_, index) => ({ ...zombie, id: `zombie-${index}`, pos: [index, 2, 3] })));
+  assert.equal(disposed, 1);
+  assert.notEqual(overlay.warningResources, first);
+  assert.equal(overlay.warningResources.ring.count, 65);
+  assert.equal(overlay.warningResources.xray.count, 65);
+  overlay.clear();
+  assert.equal(overlay.warningResources.ring.count, 0);
+  overlay.dispose();
+});
+
+test("native zombie portrait matches its current-build source receipt", async () => {
+  const portrait = await readFile(new URL(MAP_LOOT_ZOMBIE_ICON_URL));
+  const evidence = JSON.parse(await readFile(new URL("../src/map-markers/mushroom-zombie-source.json", import.meta.url), "utf8"));
+  assert.equal(evidence.gameBuildId, "26542162");
+  assert.equal(evidence.source.file, "resources.assets");
+  assert.equal(evidence.source.pathId, 3830);
+  assert.equal(evidence.portraitKind, "original-npc-head-mature-reference");
+  assert.equal(evidence.bytes, portrait.length);
+  assert.equal(createHash("sha256").update(portrait).digest("hex"), evidence.previewSha256);
+  assert.equal(portrait.readUInt32BE(16), 256); assert.equal(portrait.readUInt32BE(20), 256);
+  assert.match(evidence.assemblySha256, /^[a-f0-9]{64}$/);
+  assert.match(evidence.resourcesSha256, /^[a-f0-9]{64}$/);
+  assert.equal(evidence.colorCorrection.albedoBake, "ground-transition-zombie-static-uv1-v1");
+  assert.deepEqual(evidence.colorCorrection.layerColorProperties, ["_Color1", "_Color21", "_Color3"]);
+  assert.equal(evidence.colorCorrection.vertexColorEncoding, "UNorm8 linear multiplier");
+  assert.equal(evidence.colorCorrection.staticControls._UseUV2, 1);
+  assert.equal(evidence.colorCorrection.staticControls._VertexColorAmount, 1);
+  assert.equal(evidence.colorCorrection.staticControls._ViewDirBlend, 0);
+  assert.equal(evidence.comparison.alphaUnchanged, true);
+  assert.ok(evidence.scenePrefabMaterialComparison.length > 0);
+  assert.ok(evidence.scenePrefabMaterialComparison.every(source => source.d3dProgramsIdentical === true));
+});
+
+test("native mushroom caps retain their source color instead of regressing to the white base material", async () => {
+  const png = await readFile(new URL(MAP_LOOT_ZOMBIE_ICON_URL));
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  assert.equal(png[24], 8); assert.equal(png[25], 6); assert.equal(png[28], 0);
+  const chunks = [];
+  for (let offset = 8; offset < png.length;) {
+    const size = png.readUInt32BE(offset);
+    if (png.toString("ascii", offset + 4, offset + 8) === "IDAT") chunks.push(png.subarray(offset + 8, offset + 8 + size));
+    offset += size + 12;
+  }
+  const encoded = inflateSync(Buffer.concat(chunks)), stride = width * 4, rgba = Buffer.alloc(stride * height);
+  assert.equal(encoded.length, (stride + 1) * height);
+  // Decode the five PNG scanline filters so the regression inspects pixels,
+  // independently of the exporter and its self-reported asset checksum.
+  for (let y = 0; y < height; y++) {
+    const filter = encoded[y * (stride + 1)];
+    assert.ok(filter >= 0 && filter <= 4);
+    for (let x = 0; x < stride; x++) {
+      const left = x >= 4 ? rgba[y * stride + x - 4] : 0;
+      const above = y ? rgba[(y - 1) * stride + x] : 0;
+      const diagonal = y && x >= 4 ? rgba[(y - 1) * stride + x - 4] : 0;
+      const p = left + above - diagonal, a = Math.abs(p - left), b = Math.abs(p - above), c = Math.abs(p - diagonal);
+      const predictor = [0, left, above, Math.floor((left + above) / 2), a <= b && a <= c ? left : b <= c ? above : diagonal][filter];
+      rgba[y * stride + x] = (encoded[y * (stride + 1) + 1 + x] + predictor) & 255;
+    }
+  }
+  let coloredCapPixels = 0;
+  for (let y = 28; y < 62; y++) for (let x = 113; x < 162; x++) {
+    const offset = (y * width + x) * 4, rgb = rgba.subarray(offset, offset + 3);
+    if (rgba[offset + 3] > 240 && Math.max(...rgb) - Math.min(...rgb) > 25) coloredCapPixels++;
+  }
+  assert.ok(coloredCapPixels > 700, "the original white export had zero colored pixels in this isolated cap");
+  assert.deepEqual([...rgba.subarray((126 * width + 91) * 4, (126 * width + 91) * 4 + 4)], [224, 128, 56, 255],
+    "fixing the mushroom material must retain the native face color");
+});
+
+test("all zombie badges share one lazy native texture across filtering and GPU capacity changes", () => {
+  const texture = new THREE.Texture(), requests = [];
+  let finish, disposed = 0;
+  texture.addEventListener("dispose", () => disposed++);
+  const overlay = new MapLootOverlay({ zombieIconLoader(url, ready) { requests.push(url); finish = ready; return texture; } });
+  overlay.setData([marker()]);
+  assert.equal(requests.length, 0);
+  const zombie = marker({ type: "animal-mushroom-zombie", category: "animal", warningRadius: 20 });
+  overlay.setData([zombie]);
+  assert.deepEqual(requests, [MAP_LOOT_ZOMBIE_ICON_URL]);
+  assert.equal(overlay.resources.cap.material.uniforms.hasZombieIcon.value, false);
+  finish(texture);
+  assert.equal(texture.colorSpace, THREE.SRGBColorSpace);
+  for (const material of overlay.resources.capMaterials) {
+    assert.equal(material.uniforms.zombieIcon.value, texture);
+    assert.equal(material.uniforms.hasZombieIcon.value, true);
+  }
+  assert.match(overlay.resources.cap.material.fragmentShader, /vec4\(portrait\.rgb, portrait\.a \* opacity\)/,
+    "preserve the source portrait's colors instead of applying the marker's red tint");
+  overlay.setData(Array.from({ length: 40 }, (_, index) => ({ ...zombie, id: `native-${index}` })));
+  assert.equal(disposed, 0);
+  assert.equal(overlay.resources.cap.material.uniforms.zombieIcon.value, texture);
+  assert.equal(overlay.resources.cap.material.uniforms.hasZombieIcon.value, true);
+  overlay.setFilters({ types: [] }); overlay.setFilters({ types: null });
+  assert.equal(requests.length, 1);
+  overlay.dispose(); overlay.dispose();
+  assert.equal(disposed, 1);
+  finish(texture);
+  assert.equal(overlay.zombieTexture, null, "late completion cannot restore disposed texture resources");
+});
+
+test("a portrait loading error keeps the symbolic zombie glyph without retries or exceptions", () => {
+  let requests = 0;
+  const overlay = new MapLootOverlay({ zombieIconLoader() { requests++; throw new Error("Unavailable"); } });
+  const zombie = marker({ type: "animal-mushroom-zombie", category: "animal", warningRadius: 20 });
+  assert.doesNotThrow(() => overlay.setData([zombie]));
+  overlay.setFilters({ types: [] }); overlay.setFilters({ types: null });
+  assert.equal(requests, 1);
+  assert.equal(overlay.resources.cap.material.uniforms.hasZombieIcon.value, false);
   overlay.dispose();
 });
 

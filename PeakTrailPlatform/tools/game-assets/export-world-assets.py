@@ -46,7 +46,109 @@ def relative_positions(positions, inverse_root):
     return np.round((inverse_root @ homogeneous.T).T[:, :3], 6).reshape(-1).tolist()
 
 
+# Audited current Forward VS/PS bytecode: UV1 -> TEXCOORD4.xy, layer masks
+# _Color1 -> _Color21 -> _Color3, then _Tint and normalized vertex RGB.
+# Saved _Color2/_HueShifts are stale properties and are NOT used by this shader.
+ZOMBIE_MUSHROOM_MATERIAL_SHA = 'ef102e234f8503c7c4efb621c7c903073155936f0859d3d179500062cb7cc7e5'
+GROUND_TRANSITION_SHADER_SHA = '5135b9ccf373af22ce2249d29c924ac36ff6bfb0b24d2f08f150f875e08c2098'
+ZOMBIE_ALBEDO_BAKE = 'ground-transition-zombie-static-uv1-v1'
+
+
+def texture_origin_red(pixels, color_space, wrap_u, wrap_v):
+    """Bilinear Unity UV=(0,0); decoded images have their origin at top left.
+
+    Repeat averages opposite edges. Clamp and Mirror both address the first
+    texel at this boundary. Texture sRGB decode precedes interpolation.
+    """
+    if color_space not in (0, 1) or wrap_u not in (0, 1, 2) or wrap_v not in (0, 1, 2):
+        raise ValueError('Unaudited zombie layer sampler')
+    xs = [-1, 0] if wrap_u == 0 else [0, 0]
+    ys = [-1, 0] if wrap_v == 0 else [-1, -1]
+    values = np.asarray(pixels)[np.repeat(ys, 2), np.tile(xs, 2), 0] / 255
+    return float((module.srgb_to_linear(values) if color_space == 1 else values).mean())
+
+
+def zombie_layer_color(colors, samples):
+    """Current static linear albedo; scene lighting/water effects are excluded."""
+    color = np.array([colors['_BaseColor'][key] for key in 'rgb'], dtype=float)
+    weights = []
+    for i, name in enumerate(('_Color1', '_Color21', '_Color3'), 1):
+        remap, layer = colors[f'_Remap{i}'], colors[name]
+        value = np.clip((samples[i - 1] - remap['r']) / (remap['g'] - remap['r']), 0, 1)
+        weight = float(value * value * (3 - 2 * value) * layer['a'])
+        color += (np.array([layer[key] for key in 'rgb']) - color) * weight
+        weights.append(weight)
+    return color * [colors['_Tint'][key] for key in 'rgb'], weights
+
+
 class WorldExporter(module.Exporter):
+    def renderer_model(self, pointer, mesh_override=None, material_overrides=None, role=None, origin=None):
+        part = super().renderer_model(pointer, mesh_override, material_overrides, role, origin)
+        if role != 'mushroom' or self.build != '26542162':
+            return part
+        renderer = self.resolve(origin or self.refs_obj, pointer)
+        data = renderer.read()
+        mesh = (mesh_override or data.m_Mesh.deref()) if renderer.type.name == 'SkinnedMeshRenderer' else next(
+            component for component in components(data.m_GameObject.deref())
+            if component.type.name == 'MeshFilter').read().m_Mesh.deref()
+        handler = module.MeshHandler(mesh.read())
+        handler.process()
+        if material_overrides or len(data.m_Materials) != 1 or handler.m_UV1:
+            raise ValueError('Zombie mushroom source/UV layout changed; audit before baking')
+        material = data.m_Materials[0].deref()
+        shader = material.read().m_Shader.deref()
+        if (hashlib.sha256(material.get_raw_data()).hexdigest() != ZOMBIE_MUSHROOM_MATERIAL_SHA
+                or hashlib.sha256(shader.get_raw_data()).hexdigest() != GROUND_TRANSITION_SHADER_SHA):
+            raise ValueError('Zombie mushroom material/shader changed; audit before baking')
+        props = material.read_typetree()['m_SavedProperties']
+        colors, floats, textures = (dict(props[key]) for key in ('m_Colors', 'm_Floats', 'm_TexEnvs'))
+        # Source hashes also pin inactive triplanar/top-down/animation paths,
+        # white missing BaseTexture, zero hue shifts and full vertex multiplier.
+        if floats['_UseUV2'] != 1 or floats['_VertexColorAmount'] != 1:
+            raise ValueError('Zombie mushroom vertex/UV controls changed')
+        samples, sources = [], []
+        for i in (1, 2, 3):
+            texture = self.resolve(material, textures[f'_Texture{i}']['m_Texture'])
+            tex = texture.read()
+            settings = tex.m_TextureSettings
+            if settings.m_FilterMode != 1:
+                raise ValueError('Expected bilinear zombie layer filtering')
+            sample = texture_origin_red(np.asarray(tex.image.convert('RGBA')), tex.m_ColorSpace,
+                                        settings.m_WrapU, settings.m_WrapV)
+            samples.append(sample)
+            sources.append({'property': f'_Texture{i}', 'file': texture.assets_file.name,
+                            'pathId': texture.path_id, 'name': tex.m_Name,
+                            'sha256': hashlib.sha256(texture.get_raw_data()).hexdigest(),
+                            'colorSpace': tex.m_ColorSpace, 'filterMode': settings.m_FilterMode,
+                            'wrapU': settings.m_WrapU, 'wrapV': settings.m_WrapV, 'sampleLinear': sample})
+        albedo, weights = zombie_layer_color(colors, samples)
+        vertex_colors = np.asarray(handler.m_Colors, dtype=float)
+        if vertex_colors.shape != (len(handler.m_Vertices), 4):
+            raise ValueError('Zombie mushroom must retain source RGBA vertex colors')
+        part['colors'] = np.round(vertex_colors[:, :3] / 255 * albedo, 8).reshape(-1).tolist()
+        part['colorsSpace'] = 'linear'
+        for group in part['groups']:
+            group['material'].update(color=[1.0, 1.0, 1.0, 1.0], colorSpace='linear',
+                approximation='Source static layer albedo and vertex colors; neutral preview lighting',
+                sourceProperties={'albedoBake': ZOMBIE_ALBEDO_BAKE,
+                    'materialFile': material.assets_file.name, 'materialPathId': material.path_id,
+                    'materialSha256': ZOMBIE_MUSHROOM_MATERIAL_SHA,
+                    'shaderFile': shader.assets_file.name, 'shaderPathId': shader.path_id,
+                    'shaderSha256': GROUND_TRANSITION_SHADER_SHA,
+                    'meshFile': mesh.assets_file.name, 'meshPathId': mesh.path_id,
+                    'meshSha256': hashlib.sha256(mesh.get_raw_data()).hexdigest(),
+                    'layerUv': [0, 0], 'layerSamples': sources, 'layerWeights': weights,
+                    'staticControls': {key: floats[key] for key in ('_UseUV2', '_ViewDirBlend',
+                        '_VertexColorAmount', '_HueStr1', '_HueStr2', '_UV1', '_UV2', '_UV3',
+                        '_TopDown1On', '_TopDown2On', '_TopDown3On',
+                        '_Triplanar1On', '_Triplanar2On', '_Triplanar3On')},
+                    'layerColorProperties': ['_Color1', '_Color21', '_Color3'],
+                    'linearBaseColor': albedo.tolist(), 'sourceColors': colors,
+                    'vertexColorEncoding': 'UNorm8 linear multiplier',
+                    'vertexColorMin': vertex_colors.min(0).tolist(),
+                    'vertexColorMax': vertex_colors.max(0).tolist()})
+        return part
+
     def image(self, origin, ref, group='textures'):
         obj = self.resolve(origin, ref)
         # A camera's RenderTexture exists only during play; exporting a dummy

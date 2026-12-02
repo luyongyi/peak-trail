@@ -3253,6 +3253,7 @@ elements.freeCameraButton.addEventListener("click", () => {
 });
 function bindMapLootFocusUi({ canvas, card, name, restoreButton, menu, getViewer }) {
   if (!canvas || !card || !name || !restoreButton) return () => {};
+  const note = card.querySelector?.(".map-loot-focus-note");
   let active = false;
   const render = (event) => {
     const detail = event.detail || {};
@@ -3263,6 +3264,10 @@ function bindMapLootFocusUi({ canvas, card, name, restoreButton, menu, getViewer
     card.dataset.markerId = active ? String(detail.markerId || "") : "";
     name.textContent = active ? String(detail.name || tr("地图标记", "Map marker")) : "";
     name.title = name.textContent;
+    if (note) {
+      note.textContent = active ? String(detail.warningNote || "") : "";
+      note.hidden = !note.textContent;
+    }
   };
   const restore = () => {
     if (!active) return;

@@ -100,7 +100,7 @@ export class MapLootFocus {
   emit() {
     const marker = this.marker;
     this.scene.canvas.dispatchEvent(new CustomEvent("peaktrail-loot-focus", { detail: marker
-      ? { active: true, markerId: marker.id, name: marker.name, type: marker.type, category: marker.category }
+      ? { active: true, markerId: marker.id, name: marker.name, type: marker.type, category: marker.category, warningNote: marker.warningNote || "" }
       : { active: false, markerId: null, name: null, type: null, category: null } }));
   }
 
@@ -241,7 +241,8 @@ export class MapLootFocus {
     if (!this.marker) return;
     const current = markers.find(marker => marker.id === this.marker.id);
     if (!current) { if (!this.animation?.restoring) this.restore(); return; }
-    if (current.name !== this.marker.name || current.type !== this.marker.type || current.category !== this.marker.category) {
+    if (current.name !== this.marker.name || current.type !== this.marker.type || current.category !== this.marker.category
+      || current.warningNote !== this.marker.warningNote) {
       this.marker = current; this.emit();
     }
   }

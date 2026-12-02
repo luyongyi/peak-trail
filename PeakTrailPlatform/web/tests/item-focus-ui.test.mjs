@@ -24,14 +24,25 @@ function node() {
 }
 
 function fixture() {
-  const canvas = node(), card = node(), name = node(), restoreButton = node(), menu = { open: true };
+  const canvas = node(), card = node(), name = node(), note = node(), restoreButton = node(), menu = { open: true };
+  card.querySelector = selector => selector === ".map-loot-focus-note" ? note : null;
   const calls = [];
   const dispose = bind({ canvas, card, name, restoreButton, menu,
     getViewer: () => ({ restoreMapLootView() { calls.push("restore"); canvas.emit("peaktrail-loot-focus", { active: false }); },
       fitView() { throw new Error("Restoring a marker view must not refit the map"); },
       setData() { throw new Error("Restoring a marker view must not reload data"); } }) });
-  return { canvas, card, name, restoreButton, menu, dispose, calls };
+  return { canvas, card, name, note, restoreButton, menu, dispose, calls };
 }
+
+test("focus card shows a candidate range note and removes it for an ordinary marker", () => {
+  const ui = fixture();
+  const warningNote = "随机预设点 · 红圈为 20 米水平参考；唤醒还取决于三维距离、视线及朝向。";
+  ui.canvas.emit("peaktrail-loot-focus", { active: true, markerId: "zombie", name: "小僵尸预设点", warningNote });
+  assert.equal(ui.note.hidden, false); assert.equal(ui.note.textContent, warningNote);
+  ui.canvas.emit("peaktrail-loot-focus", { active: true, markerId: "capybara", name: "水豚" });
+  assert.equal(ui.note.hidden, true); assert.equal(ui.note.textContent, "");
+  ui.dispose();
+});
 
 test("a marker focus event reveals its localized name; updates preserve the focus and return restores once", () => {
   const ui = fixture();

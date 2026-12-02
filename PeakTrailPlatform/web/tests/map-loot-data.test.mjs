@@ -298,7 +298,16 @@ test('all 208 3.1 identities resolve through both pinned receipts with exact ori
     assert.equal(next.maps[0].sourceSceneSha256, old.maps[0].sourceSceneSha256);
     assert.equal(next.maps[0].sceneName, old.maps[0].sceneName);
     assert.deepEqual(next.maps[0].layers, old.maps[0].layers);
-    assert.deepEqual(next.maps[0].markers, old.maps[0].markers);
+    const additions = next.maps[0].markers.filter(marker => marker.type === 'animal-mushroom-zombie');
+    assert.deepEqual(next.maps[0].markers.filter(marker => marker.type !== 'animal-mushroom-zombie'), old.maps[0].markers);
+    for (const marker of additions) {
+      assert.equal(marker.source.sourceKind, 'serialized-scene-component');
+      assert.equal(marker.source.component, 'MushroomZombieSpawner');
+      assert.equal(marker.source.sceneSha256, next.maps[0].sourceSceneSha256);
+      assert.equal(marker.source.geometrySha256, next.maps[0].layers.find(layer => layer.id === marker.layerId)?.geometrySha256);
+      assert.equal(marker.placement, 'randomized-candidate');
+      assert.equal(marker.warningRadius, marker.source.conditions.distanceBeforeWakeup);
+    }
   }
   await assert.rejects(readFile(new URL('../../data/maps/loot.26542162.json', import.meta.url)), { code: 'ENOENT' });
 });
