@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "fetchedAtUtc": "2026-12-01T07:42:36.396Z",
-  "nextChangeAtUtc": "2026-12-01T16:59:59.396Z",
+  "fetchedAtUtc": "2026-12-02T14:24:53.439Z",
+  "nextChangeAtUtc": "2026-12-02T16:59:59.439Z",
   "source": "https://peaklogin3.azurewebsites.net/api/VersionCheck?version=3.1",
   "apiVersion": "3.1",
   "gameBuildId": "26542162",
   "versionOkay": true,
-  "levelIndex": 534,
+  "levelIndex": 535,
   "mapCount": 208,
-  "mapSlot": 118,
-  "sceneName": "Level_118",
-  "secondsRemaining": 33443,
+  "mapSlot": 119,
+  "sceneName": "Level_119",
+  "secondsRemaining": 9306,
   "message": "PEAK is finally out on consoles (with crossplay!) Have fun, scouts! Let us know if anything breaks!!!"
 }
