@@ -1,0 +1,123 @@
+import { normalizeAppearance } from "./protocol.js";
+import { headAppearanceFingerprint, renderHeadPreview } from "./avatar-renderer.js";
+
+const validPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isFinite);
+
+/** Airport observations are independent of climbing manifests and map origins. */
+export function mergeAirportPlayers(previous, update) {
+  const next = new Map();
+  for (const participant of update.participants || []) {
+    const old = !update.reset && previous.get(participant.playerId);
+    next.set(participant.playerId, { ...old, id: participant.playerId, nickname: participant.nickname,
+      samples: old ? [...old.samples] : [], appearance: old?.appearance || null, appearanceTime: old?.appearanceTime ?? -Infinity });
+  }
+  const observe = (record, seconds) => {
+    const player = next.get(record.playerId);
+    if (!player || !Number.isFinite(seconds)) return;
+    if (validPosition(record.pos)) player.samples.push({ t: seconds, pos: [...record.pos] });
+    if (record.type === "appearance" && seconds >= player.appearanceTime) {
+      player.appearance = normalizeAppearance(record);
+      player.appearanceTime = seconds;
+    }
+  };
+  for (const record of update.records || []) observe(record, record.t / 1000);
+  for (const sample of update.samples || []) observe(sample, sample.t);
+  for (const player of next.values()) {
+    player.samples.sort((a, b) => a.t - b.t);
+    player.samples = player.samples.filter((sample, i, all) => i === all.length - 1 || sample.t !== all[i + 1].t).slice(-160);
+  }
+  return next;
+}
+
+export function airportPositionAt(player, seconds) {
+  const samples = player.samples;
+  if (!samples.length) return null;
+  let right = samples.findIndex(sample => sample.t >= seconds);
+  if (right < 0) return samples.at(-1).pos;
+  if (!right) return samples[0].pos;
+  const a = samples[right - 1], b = samples[right];
+  if (seconds === b.t) return b.pos;
+  const ratio = (seconds - a.t) / (b.t - a.t);
+  // Discontinuous spawn/teleport positions should never slide through walls.
+  if (Math.hypot(...b.pos.map((value, axis) => value - a.pos[axis])) > 12) return a.pos;
+  return a.pos.map((value, axis) => value + (b.pos[axis] - value) * ratio);
+}
+
+export function projectAirportPosition(pos, camera, width, height) {
+  if (!validPosition(pos) || !(width > 0 && height > 0)) return null;
+  const transform = (v, m) => [0, 1, 2, 3].map(row => v.reduce((sum, value, column) => sum + value * m[column * 4 + row], 0));
+  // Airport GLB already uses source Unity world coordinates. Applying the
+  // climbing terrain's origin subtraction / Z reflection here would misplace players.
+  const view = transform([...pos, 1], camera.matrixWorldInverse.elements);
+  if (view[2] >= 0) return null;
+  const clip = transform(view, camera.projectionMatrix.elements), w = clip[3];
+  const x = clip[0] / w, y = clip[1] / w, z = clip[2] / w;
+  if (![x, y, z].every(Number.isFinite) || z < -1 || z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return null;
+  return { x: (x + 1) * width / 2, y: (1 - y) * height / 2 };
+}
+
+// The native bake has +X right; the airport's default 3D view has +X left.
+// Mirror the plan image and its player coordinates together, keeping +Z up.
+export function projectAirportPlan(pos, width, height) {
+  if (!validPosition(pos) || !(width > 48 && height > 80)) return null;
+  const scale = Math.min((width - 48) / 88, (height - 80) / 108);
+  return { x: (width - 88 * scale) / 2 + (48 - pos[0]) * scale,
+    y: (height - 108 * scale) / 2 + (152 - pos[2]) * scale };
+}
+
+export function createAirportPlayers(root, { now = () => performance.now(), renderPortrait = renderHeadPreview } = {}) {
+  let players = new Map(), labels = new Map(), pack = null, latest = 0, receivedAt = 0, playhead = 0;
+  const document = root.ownerDocument;
+  function syncLabels() {
+    for (const [id, label] of labels) if (!players.has(id)) { label.element.remove(); labels.delete(id); }
+    for (const player of players.values()) {
+      let label = labels.get(player.id);
+      if (!label) {
+        const element = document.createElement("div"), image = document.createElement("img"), fallback = document.createElement("span"), name = document.createElement("span");
+        element.className = "airport-player"; image.alt = ""; image.hidden = true;
+        fallback.className = "airport-player-fallback"; name.className = "airport-player-name";
+        element.append(image, fallback, name); root.append(element);
+        labels.set(player.id, label = { element, image, fallback, name, fingerprint: null });
+      }
+      label.element.title = player.nickname || player.id;
+      label.name.textContent = player.nickname || player.id;
+      label.fallback.textContent = Array.from(player.nickname || player.id)[0];
+      const fingerprint = headAppearanceFingerprint(pack, player.appearance);
+      if (fingerprint === label.fingerprint) continue;
+      label.fingerprint = fingerprint;
+      label.image.hidden = true; label.fallback.hidden = false;
+      label.image.removeAttribute("src");
+      if (fingerprint === "none") continue;
+      void renderPortrait(pack, player.appearance).then(rendered => {
+        const url = rendered?.dataUrl;
+        if (!url || labels.get(player.id) !== label || label.fingerprint !== fingerprint) return;
+        label.image.src = url; label.image.hidden = false; label.fallback.hidden = true;
+      }).catch(() => { /* A named fallback still shows the observed position. */ });
+    }
+  }
+  return {
+    update(update) {
+      players = mergeAirportPlayers(players, update);
+      const edge = Math.max(0, ...[...players.values()].map(player => player.samples.at(-1)?.t || 0));
+      if (update.reset || edge > latest) { latest = edge; receivedAt = now(); }
+      if (update.reset) playhead = Math.max(0, latest - .3);
+      syncLabels();
+    },
+    setAssetPack(value) { if (pack !== value) { pack = value; syncLabels(); } },
+    render(viewer, visible, ended = false, fallback = false) {
+      root.hidden = !visible;
+      if (!visible) return;
+      const time = ended ? latest : Math.min(latest, Math.max(playhead, latest - .3 + (now() - receivedAt) / 1000));
+      playhead = time;
+      const width = root.clientWidth, height = root.clientHeight;
+      for (const [id, label] of labels) {
+        const pos = airportPositionAt(players.get(id), time);
+        const point = pos && (fallback ? projectAirportPlan(pos, width, height)
+          : viewer?.camera && projectAirportPosition(pos, viewer.camera, width, height));
+        label.element.hidden = !point;
+        if (point) label.element.style.transform = `translate(${point.x}px, ${point.y}px)`;
+      }
+    },
+    clear() { players.clear(); labels.clear(); root.replaceChildren(); root.hidden = true; pack = null; latest = 0; playhead = 0; },
+  };
+}

@@ -400,7 +400,7 @@ function appearanceColor(value) {
   return parts.map((part) => Math.min(1, Math.max(0, part / scale)));
 }
 
-function normalizeAppearance(record) {
+export function normalizeAppearance(record) {
   const nested = record.appearance && typeof record.appearance === "object"
     ? record.appearance
     : null;

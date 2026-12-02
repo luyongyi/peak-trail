@@ -330,6 +330,31 @@ function movementObservation(raw, player, sample) {
 
 // Only the audited pose and appearance projections cross this boundary. Raw Photon objects,
 // Steam IDs, authentication fields and arbitrary upstream metadata never do.
+function observedZombies(raw) {
+  if (raw.zombieProjectionVersion !== 1 || raw.gameBuildId !== "26542162" || raw.gameVersion !== "3.1.0"
+      || !Array.isArray(raw.zombies) || raw.zombies.length > 256) return {};
+  const activities = new Set(["unknown", "sleeping", "wakingup", "idle", "chasing", "lunging", "lungerecovery", "dead"]);
+  const states = new Set(["unknown", "sleeping", "active", "dead"]), ids = new Set(), zombies = [];
+  for (const item of raw.zombies) {
+    if (!object(item) || !/^z[1-9][0-9]{0,9}$/.test(item.objectId) || ids.has(item.objectId)
+      || item.kind !== "zombie" || item.prefabName !== "MushroomZombie" || item.source !== "photon-observed-zombie"
+      || !activities.has(item.activity) || !states.has(item.state) || item.warningRadius !== 20
+      || !finite(item.spawnTime, 1e12) || item.spawnTime < 0
+      || item.stateTime !== null && (!finite(item.stateTime, 1e12) || item.stateTime < 0)
+      || item.positionTime !== null && (!finite(item.positionTime, 1e12) || item.positionTime < 0)
+      || ![null, "photon-instantiation", "photon-character-hip"].includes(item.positionSource)
+      || item.pos !== null && (!Array.isArray(item.pos) || item.pos.length !== 3 || !item.pos.every(n => finite(n, 1e7))
+        || !["photon-instantiation", "photon-character-hip"].includes(item.positionSource))) return {};
+    ids.add(item.objectId);
+    zombies.push({ objectId: item.objectId, kind: "zombie", prefabName: "MushroomZombie", source: item.source,
+      pos: item.pos, positionTime: item.positionTime, positionSource: item.positionSource,
+      activity: item.activity, state: item.state, stateTime: item.stateTime,
+      stateEvidence: ["native-initial-state", "photon-rpc"].includes(item.stateEvidence) ? item.stateEvidence : "unknown",
+      spawnTime: item.spawnTime, warningRadius: 20 });
+  }
+  return { zombieProjectionVersion: 1, zombies };
+}
+
 function liveDto(value, room, feature, request) {
   const capture = captureDto(value?.capture, room, feature), raw = value?.live;
   if (raw === null) return { capture, live: null };
@@ -403,9 +428,13 @@ function liveDto(value, room, feature, request) {
   } : null;
   const movements = manifest && auditedPose && raw.navigationProjectionVersion === 3
     ? players.map(player => movementObservation(raw, player, lastSamples.get(player.playerId))).filter(Boolean) : [];
+  const airport = sceneName === "Airport" && raw.gameBuildId === "26542162" && raw.gameVersion === "3.1.0"
+    && raw.projectionVersion === 1 && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip";
   return { capture, live: { sceneEpoch: raw.sceneEpoch, lastSequence: raw.lastSequence, records, manifest, ...motion,
+    ...observedZombies(raw),
     ...(movements.length ? { movements } : {}),
-    ...(manifest && baselines.size && motion.delivery !== "delta" ? { appearanceBaselines: [...baselines.values()] } : {}),
+    ...(airport ? { airportParticipants: participants } : {}),
+    ...((manifest || airport) && baselines.size && motion.delivery !== "delta" ? { appearanceBaselines: [...baselines.values()] } : {}),
     sceneName, gameBuildId, hostName: capture.hostName, positionProjectionSupported: raw.positionProjectionSupported === true,
     positionSamples: count(raw.positionSamples) ? raw.positionSamples : 0,
     lastPacketSeconds: finite(raw.lastPacketSeconds, 1e9) && raw.lastPacketSeconds >= 0 ? raw.lastPacketSeconds : null,

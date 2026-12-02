@@ -39,6 +39,7 @@ import { initLanguageControls } from "./i18n-dom.js";
 import { WatchClient, parseWatchId, parseWatchCode, normalizeWatchInput, resolveWatchInput, watchSharePayload, watchCodeFromState } from "./watch-client.js";
 import { PacketWatchClient, parseCaptureId } from "./packet-watch-client.js";
 import { appendPacketMotion } from "./packet-motion.js";
+import { createAirportPlayers } from "./airport-players.js";
 import { createPacketStop } from "./packet-stop.js";
 import { createNavigationSupply } from "./navigation-supply.js";
 import { trimWatchTrace, isWatchMilestone, watchProgressLabel } from "./watch-window.js";
@@ -626,6 +627,7 @@ function syncPacketGameAssets(watch, gameBuildId) {
 }
 
 let viewer;
+const airportPlayers = createAirportPlayers($("airportPlayers"));
 const liveCameraController = createLiveCameraController();
 let itemEventPanel, communitySnapshot = null;
 const packetStop = createPacketStop({
@@ -1572,6 +1574,8 @@ function stopWatch() {
   watch.playout = null;
   watch.timer = null;
   watch.active = false;
+  airportPlayers.clear();
+  $("airportPlan").hidden = true;
   viewer?.setAirportVisible?.(false);
   watch.trace = null;
   watch.awaitingRun = false;
@@ -1585,7 +1589,7 @@ function stopWatch() {
   elements.appShell.classList.remove("watch-loading");
   elements.appShell.classList.remove("watch-empty");
   elements.appShell.classList.remove("watch-airport");
-  for (const id of ["watchStatus", "watchShare", "watchShareLink", "watchCamera", "watchTimebar", "watchNotice", "watchMenu"]) $(id).hidden = true;
+  for (const id of ["watchStatus", "watchShare", "watchShareLink", "watchCamera", "watchTimebar", "watchNotice", "watchMenu", "watchEnded"]) $(id).hidden = true;
   elements.timeline.min = "0";
   syncWakeLock();
 }
@@ -1600,9 +1604,21 @@ function updateWatchStatus() {
   const empty = !watch.trace;
   const packetWaiting = empty && watch.kind === "packet" && watch.connection === "waiting" && watch.status !== "ended";
   const joined = packetWaiting && watch.captureStatus === "recording";
-  const airport = joined && watch.airport;
+  const airport = empty && packet && watch.airport;
   const terminal = viewer?.setAirportVisible?.(Boolean(airport && watch.airportModelAvailable));
-  elements.appShell?.classList.toggle("watch-airport", terminal === "ready");
+  const airportPlan = Boolean(airport && watch.airportModelAvailable && (terminal !== "ready" || viewer?.renderFailure || viewer?.contextLost));
+  $("airportPlan").hidden = !airportPlan;
+  if (airportPlan && !$("airportPlan").getAttribute("src")) $("airportPlan").src = "./src/airport/26542162-floor.jpg";
+  elements.appShell?.classList.toggle("watch-airport", Boolean(airport && watch.airportModelAvailable));
+  const ended = watch.status === "ended";
+  $("watchEnded").hidden = !ended;
+  $("watchEnded").classList.toggle("has-path", !empty);
+  $("watchEndedTitle").textContent = tr("导航已结束", "Navigation ended");
+  $("watchEndedDescription").textContent = empty
+    ? tr("本次行程已结束。录像可在导航页查看。", "This session has ended. Find its recording on the navigation page.")
+    : tr("路线已保留，可继续回看。", "The retained route is available to replay.");
+  $("watchEndedHome").textContent = tr("返回首页", "Back to home");
+  $("watchEndedJoin").textContent = tr("重新进房", "Enter another room");
   elements.appShell?.classList.toggle("watch-empty", empty);
   $("watchCamera").hidden = empty;
   $("watchTimebar").hidden = empty;
@@ -1634,8 +1650,8 @@ function updateWatchStatus() {
   $("watchFreshness").title = mapWarning;
   const packetMapMissing = watch.kind === "packet" && watch.trace && !state.usingCompatibleMap && !watch.initializing;
   const notice = watch.initializing || !watch.trace || !watch.trace.sampleCount || packetMapMissing || ["error", "unauthorized"].includes(watch.connection);
-  $("watchNotice").hidden = !notice;
-  $("watchNoticeText").textContent = watchText(watch.message) || (terminal === "error" ? tr("机场模型未能加载，登机后仍会自动切换地图。", "The terminal model could not load. The climbing map will open after boarding.")
+  $("watchNotice").hidden = ended || !notice;
+  $("watchNoticeText").textContent = watchText(watch.message) || (airportPlan ? tr("机场平面导航 · 登机后自动切换地图", "Airport plan · The climbing map opens after boarding")
     : terminal === "loading" ? tr("正在载入机场候机楼…", "Loading the airport terminal…")
     : airport ? tr("队伍已在机场。登机后自动切换到攀登地图。", "Your team is at the airport. The climbing map opens after boarding.")
     : packetWaiting ? joined ? tr("已开始接收房间数据，正在确认场景。", "Receiving room data. Identifying the scene.") : tr("正在连接游戏房间…", "Connecting to the game room…")
@@ -1688,6 +1704,34 @@ async function applyEmptyWatchSnapshot(snapshot) {
 async function applyWatchSnapshot(snapshot, trace) {
   const watch = state.watch;
   if (!watch.active) return;
+  const retained = watch.kind === "packet" && !watch.initializing && watch.trace === state.trace
+    && viewer?.trace === watch.trace && state.usingCompatibleMap && watch.epoch === snapshot.epoch
+    && watch.trace && ["sessionId", "sceneName", "gameBuildId", "projectionVersion", "coordinateSpace", "mapPackId", "mapSlot"]
+      .every(key => watch.trace.manifest[key] === trace.manifest[key]) ? watch.trace : null;
+  if (retained) {
+    // A missed polling cursor requests a fresh data window, not a fresh game
+    // world. Keep terrain, origin, camera and manual chapter selection intact.
+    // The independently polled world state arrives after this callback. Retain
+    // its timeline through the resync so the buffered frame does not go empty.
+    const firstWorldTime = trace.worldRecords?.length ? Math.min(...trace.worldRecords.map(row => row.t)) : Infinity;
+    trace.worldRecords = [...(retained.worldRecords || []).filter(row => row.t < firstWorldTime), ...(trace.worldRecords || [])];
+    finalizeLiveFlush(trace); trimWatchTrace(trace); finalizeLiveFlush(trace);
+    // This is still the same selected trace. Keep pending exact-build avatar
+    // asset loads attached; only an actual scene/session change invalidates them.
+    const warnings = retained.warnings;
+    for (const key of Object.keys(retained)) delete retained[key];
+    Object.assign(retained, trace, { warnings });
+    if (["waiting", "live", "ended"].includes(snapshot.status)) watch.status = snapshot.status;
+    watch.playout?.reset();
+    watch.playout?.observe(retained.duration, performance.now());
+    watch.dirty = true; watch.playerKey = "";
+    const target = watch.following ? watch.status === "ended" ? retained.duration
+      : (watch.playout?.target(retained.duration, performance.now()) ?? retained.duration - LIVE_TRAIL_S) : state.currentTime;
+    state.currentTime = Math.max(retained.windowStart || 0, Math.min(retained.duration, target));
+    flushWatch();
+    updatePlaybackTime(state.currentTime, false);
+    return;
+  }
   liveCameraController.begin(watch.id, viewer, { runId: trace.manifest.sessionId });
   const cameraToken = liveCameraController.suspend(viewer);
   if (["waiting", "live", "ended"].includes(snapshot.status)) watch.status = snapshot.status;
@@ -1881,6 +1925,13 @@ async function startWatch(id, { replaceUrl = true, watchCode = null, capture = f
     },
     onMotion: batch => {
       if (watch.active && state.watch.client === client && watch.trace) appendPacketMotion(watch.trace, batch);
+    },
+    onAirport: data => {
+      if (watch.active && state.watch.client === client) airportPlayers.update(data);
+    },
+    onWorld: data => {
+      if (watch.active && state.watch.client === client && watch.trace && watch.epoch === data.epoch
+          && appendLiveRecord(watch.trace, data.record)) watch.dirty = true;
     },
     onState: data => {
       if (!watch.active || state.watch.client !== client) return;
@@ -2548,6 +2599,12 @@ function isLiveFollowing() {
 }
 
 function playbackLoop(timestamp) {
+  const watch = state.watch;
+  airportPlayers.setAssetPack(watch.active && watch.airport ? watch.gameAssetPack : null);
+  const airportVisible = Boolean(watch.active && watch.airport && watch.airportModelAvailable && !watch.trace);
+  const airportFallback = viewer?.airportStatus !== "ready" || Boolean(viewer?.renderFailure || viewer?.contextLost);
+  if (airportVisible && $("airportPlan").hidden === airportFallback) updateWatchStatus();
+  airportPlayers.render(viewer, airportVisible, watch.status === "ended", airportFallback);
   if (state.playing && state.trace) {
     const delta = Math.min(0.25, (timestamp - state.lastPlaybackFrame) / 1000);
     const next = state.currentTime + delta * state.speed;

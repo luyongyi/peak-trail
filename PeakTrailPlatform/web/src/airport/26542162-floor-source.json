@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "gameBuildId": "26542162",
+  "source": "26542162.glb",
+  "sourceSha256": "6d1f612717f9cc02dd774a199965624bf3b3b85ed97f28c15bb7de3cd01536b2",
+  "material": "Airport native floor",
+  "imageSha256": "9dcc1b6dedb29a572e319739ae244b6ce1ac6b73923742b00b7c9e20c4815b15",
+  "bytes": 392233,
+  "bounds": {
+    "minX": -40,
+    "maxX": 48,
+    "minZ": 44,
+    "maxZ": 152
+  },
+  "mapping": "imageX=(worldX+40)/88; imageY=(152-worldZ)/108",
+  "authority": "Existing Unity AirportFloorBake orthographic floor, embedded JPEG copied without recoloring; export_airport.py and airport-model.test.mjs"
+}

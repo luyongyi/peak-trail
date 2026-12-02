@@ -9,6 +9,8 @@ import {
 } from "../src/world-timeline.js";
 import { getSourceEffectMaterial } from "../src/source-materials.js";
 import { normalizeMapFog, mapFogStateAtTime } from "../src/map-fog.js";
+import { MAP_LOOT_ZOMBIE_ICON_URL } from "../src/map-loot-style.js";
+import { tr } from "../src/i18n.js";
 
 // Exercise the real renderer and bundled Three CPU scene graph, replacing only browser
 // DOM/network ports. No WebGL context, remote textures or proprietary assets are needed.
@@ -32,10 +34,10 @@ class Element {
 
 function createHarness(fetchImpl = async () => ({ ok: true, json: async () => modelFixture() })) {
   const WorldRenderer = new Function(
-    "THREE", "resolveGameAssetUrl", "resolveItemAsset", "worldObjectsAtTime", "worldObjectVisible", "worldObjectInBounds", "worldWarning", "worldEffectsAtTime", "createReplayFogMaterial", "getSourceEffectMaterial", "normalizeMapFog", "mapFogStateAtTime", "document", "fetch",
+    "THREE", "resolveGameAssetUrl", "resolveItemAsset", "worldObjectsAtTime", "worldObjectVisible", "worldObjectInBounds", "worldWarning", "worldEffectsAtTime", "createReplayFogMaterial", "getSourceEffectMaterial", "normalizeMapFog", "mapFogStateAtTime", "document", "fetch", "MAP_LOOT_ZOMBIE_ICON_URL", "tr",
     `${worldSource}\nreturn WorldRenderer;`,
   )(THREE, resolveGameAssetUrl, resolveItemAsset, worldObjectsAtTime, worldObjectVisible, worldObjectInBounds, worldWarning, worldEffectsAtTime,
-    createReplayFogMaterial, getSourceEffectMaterial, normalizeMapFog, mapFogStateAtTime, { createElement: (tag) => new Element(tag) }, fetchImpl);
+    createReplayFogMaterial, getSourceEffectMaterial, normalizeMapFog, mapFogStateAtTime, { createElement: (tag) => new Element(tag) }, fetchImpl, MAP_LOOT_ZOMBIE_ICON_URL, tr);
   const parent = new Element("section"), canvas = new Element("canvas");
   parent.append(canvas); canvas.clientWidth = 800; canvas.clientHeight = 600;
   return { renderer: new WorldRenderer(canvas), parent, canvas };
@@ -76,6 +78,23 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("observed zombies remain visible outside player warning distance with explicit state and native portrait", () => {
+  const { renderer } = createHarness();
+  for (const [state, label] of [["sleeping", "未激活"], ["active", "已激活"], ["unknown", "状态待同步"], ["dead", "已死亡"]]) {
+    const object = objectFixture({ objectId: "z10125", kind: "zombie", prefabName: "MushroomZombie",
+      source: "photon-observed-zombie", state, activity: state === "active" ? "chasing" : state,
+      warningRadius: 20, pos: [0, 0, 0] });
+    renderer.setData(traceFixture([object]), null, new THREE.Vector3());
+    renderer.update(0, { players: [{ pos: [1000, 0, 0] }] });
+    const entry = renderer.entries.get(object.objectId);
+    assert.equal(entry.warning, null); assert.equal(entry.group.visible, true);
+    assert.equal(entry.asset.iconUrl, MAP_LOOT_ZOMBIE_ICON_URL);
+    assert.ok(entry.text.textContent.includes(label));
+    assert.equal(entry.label.classList.contains("is-danger"), state === "active");
+  }
+  renderer.dispose();
+});
 function nearly(actual, expected, tolerance = 1e-6) {
   assert.equal(actual.length, expected.length);
   actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= tolerance, `${value} != ${expected[i]} at ${i}`));

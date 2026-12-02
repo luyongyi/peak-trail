@@ -38,16 +38,18 @@ function readMotion(groups, after, last) {
 
 export class PacketWatchClient {
   constructor({ captureId, watchId, operator = false, fetchImpl = (...args) => globalThis.fetch(...args), onSnapshot = () => {},
-    onRecord = () => {}, onMotion = () => {}, onState = () => {}, onConnection = () => {}, now = () => Date.now(),
+    onRecord = () => {}, onMotion = () => {}, onAirport = () => {}, onWorld = () => {}, onState = () => {}, onConnection = () => {}, now = () => Date.now(),
     setTimer = (...args) => globalThis.setTimeout(...args), clearTimer = (...args) => globalThis.clearTimeout(...args) }) {
     this.id = parseCaptureId(captureId ?? watchId);
     if (!this.id) throw new Error("Invalid capture identity");
     this.operator = operator === true;
-    Object.assign(this, { fetchImpl, onSnapshot, onRecord, onMotion, onState, onConnection, now, setTimer, clearTimer });
+    Object.assign(this, { fetchImpl, onSnapshot, onRecord, onMotion, onAirport, onWorld, onState, onConnection, now, setTimer, clearTimer });
     this.epoch = null; this.seq = 0; this.manifestKey = null; this.closed = false; this.ended = false;
     this.failures = 0; this.generation = 0;
     this.legacyEndpoint = false; this.motionSeq = null; this.needsSnapshot = false;
     this.movements = new Map();
+    this.airportActive = false;
+    this.worldFingerprint = null;
   }
   movementAt(playerId, seconds, activeSegment) {
     const history = this.movements.get(playerId), t = seconds * 1000;
@@ -116,6 +118,13 @@ export class PacketWatchClient {
     const projection = live ?? { sceneEpoch: 0, manifest: null, records: [], lastSequence: 0 };
     const { sceneEpoch: epoch, manifest, records, lastSequence, delivery, baseSequence, baseMotionSequence, lastMotionSequence } = projection;
     const appearances = projection.appearanceBaselines ?? [];
+    const airport = projection.sceneName === "Airport" && projection.gameBuildId === "26542162"
+      && projection.positionProjectionSupported === true && Array.isArray(projection.airportParticipants);
+    const airportParticipants = airport ? projection.airportParticipants : [];
+    if (airportParticipants.length > 1024 || airportParticipants.some(player => !player ||
+      typeof player.playerId !== "string" || !/^p[1-9][0-9]{0,9}$/.test(player.playerId) ||
+      typeof player.nickname !== "string" || player.nickname.length > 256) ||
+      new Set(airportParticipants.map(player => player.playerId)).size !== airportParticipants.length) throw new Error("Invalid airport participants");
     if (!sequence(epoch) || !sequence(lastSequence) ||
       !Array.isArray(records) || records.length > 10000 || !Array.isArray(appearances) || appearances.length > 1024 ||
       appearances.some(record => record?.type !== "appearance" || typeof record.playerId !== "string" || !Number.isFinite(record.t) || record.t < 0) ||
@@ -151,7 +160,7 @@ export class PacketWatchClient {
       }
     }
     if (samples.length || records.length && (rebuild || lastSequence > this.seq)) this.lastRecordAt = this.now();
-    if (!manifest) this.lastRecordAt = null;
+    if (!manifest && !airport) this.lastRecordAt = null;
     const rawBuildId = String(manifest?.gameBuildId ?? projection.gameBuildId ?? "");
     const metadata = { status, epoch, capture, manifest, gameBuildId: /^[1-9][0-9]{0,19}$/.test(rawBuildId) ? rawBuildId : null,
       airport: projection.sceneName === "Airport",
@@ -170,6 +179,29 @@ export class PacketWatchClient {
     }
     if (rebuild || samples.length || delta && records.length)
       this.onMotion({ reset: rebuild, samples: manifest ? samples : [] });
+    if (manifest && projection.zombieProjectionVersion === 1 && Array.isArray(projection.zombies) && projection.zombies.length <= 256
+        && inRange(projection.lastPacketSeconds, 1e9) && projection.lastPacketSeconds >= 0) {
+      const objects = projection.zombies.filter(item => item?.kind === "zombie" && typeof item.objectId === "string"
+        && item.source === "photon-observed-zombie" && Array.isArray(item.pos) && item.pos.length === 3 && item.pos.every(n => inRange(n, 1e7)))
+        .map(item => ({ ...item, active: true }));
+      const fingerprint = JSON.stringify(objects);
+      if (rebuild || fingerprint !== this.worldFingerprint) this.onWorld({ epoch, record: {
+        type: "world_snapshot", t: projection.lastPacketSeconds * 1000, complete: true, objects,
+      } });
+      this.worldFingerprint = fingerprint;
+    } else this.worldFingerprint = null;
+    if (airport) {
+      const participants = new Set(airportParticipants.map(player => player.playerId));
+      this.onAirport({ epoch, gameBuildId: projection.gameBuildId, reset: rebuild || !this.airportActive,
+        participants: airportParticipants,
+        records: [
+          ...(rebuild ? appearances : []),
+          ...records.filter(entry => rebuild || entry.sequence > this.seq).map(entry => entry.record),
+        ].filter(record => participants.has(record.playerId)),
+        samples: samples.filter(sample => participants.has(sample.playerId)),
+      });
+    } else if (this.airportActive) this.onAirport({ epoch, reset: true, participants: [], records: [], samples: [] });
+    this.airportActive = airport;
     this.epoch = epoch; this.seq = lastSequence; this.manifestKey = manifestKey;
     this.motionSeq = incremental ? lastMotionSequence : null; this.needsSnapshot = false;
     this.onState(metadata);

@@ -400,6 +400,64 @@ test("unknown build and Airport never invent a level map manifest", async () => 
   } finally { await f.close(); }
 });
 
+test("audited Airport poses reach a separate player channel without inventing a climbing map", async () => {
+  let live = { ...LIVE, sceneName: "Airport", gameBuildId: "26542162", gameVersion: "3.1.0",
+    positionAuthority: "photon-character-hip" };
+  const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
+  try {
+    await f.login();
+    const value = await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json();
+    assert.equal(value.live.manifest, null);
+    assert.deepEqual(value.live.airportParticipants, [{ playerId: "p1", nickname: "房主" }]);
+    const updates = [], snapshots = [];
+    const client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`,
+      onAirport: value => updates.push(value), onSnapshot: value => snapshots.push(value) });
+    client.consume(value);
+    assert.equal(snapshots[0].manifest, null);
+    assert.deepEqual(updates[0].records.find(row => row.type === "sample").pos, [1, 2, 3]);
+    assert.equal(updates[0].participants.length, 1);
+    assert.ok(!JSON.stringify(updates).includes("private-user-id"));
+    live = { ...live, positionAuthority: "unknown" };
+    const unknown = await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json();
+    assert.equal(unknown.live.airportParticipants, undefined);
+    client.consume(unknown);
+    assert.deepEqual(updates.at(-1).participants, []);
+    assert.equal(updates.at(-1).reset, true);
+    client.stop();
+  } finally { await f.close(); }
+});
+
+test("observed zombies expose only verified entity state and reach the world snapshot channel", async () => {
+  const zombie = { objectId: "z10125", kind: "zombie", prefabName: "MushroomZombie", source: "photon-observed-zombie",
+    pos: [84.22, 265.71, 352.87], positionTime: 11500, positionSource: "photon-character-hip",
+    spawnTime: 11000, activity: "sleeping", state: "sleeping", stateTime: 11000,
+    stateEvidence: "native-initial-state", warningRadius: 20, privateToken: API_KEY };
+  let live = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", zombieProjectionVersion: 1, zombies: [zombie] };
+  const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
+  try {
+    await f.login();
+    const read = async () => (await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json());
+    const value = await read();
+    assert.equal(value.live.zombieProjectionVersion, 1);
+    assert.equal(value.live.zombies[0].stateEvidence, "native-initial-state");
+    assert.ok(!JSON.stringify(value).includes(API_KEY));
+    const frames = [], client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`, onWorld: frame => frames.push(frame) });
+    client.consume(value);
+    assert.equal(frames[0].record.objects[0].state, "sleeping");
+    assert.equal(frames[0].record.complete, true); assert.equal(frames[0].record.t, 12000);
+    client.consume(value); assert.equal(frames.length, 1, "unchanged world is not appended twice");
+    live = { ...live, zombies: [{ ...zombie, state: "active", activity: "chasing", stateEvidence: "photon-rpc" }] };
+    client.consume(await read()); assert.equal(frames.at(-1).record.objects[0].state, "active");
+    live = { ...live, zombies: [] };
+    client.consume(await read()); assert.deepEqual(frames.at(-1).record.objects, [], "confirmed destroy removes old positions");
+    for (const patch of [{ gameBuildId: "99999" }, { zombieProjectionVersion: 2 }, { zombies: [{ ...zombie, pos: [null, 0, 0] }] }]) {
+      live = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", zombieProjectionVersion: 1, zombies: [zombie], ...patch };
+      assert.equal((await read()).live.zombies, undefined);
+    }
+    client.stop();
+  } finally { await f.close(); }
+});
+
 test("navigation exposes only validated choices for players and preserves reset and window baselines", async () => {
   const observed = { skinIndex: 2, eyesIndex: 5, mouthIndex: 7, accessoryIndex: 3, outfitIndex: 2, hatIndex: 1, steamId: API_KEY };
   const publicChoice = { skinIndex: 2, eyesIndex: 5, mouthIndex: 7, accessoryIndex: 3,

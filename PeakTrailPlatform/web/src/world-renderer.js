@@ -4,6 +4,8 @@ import { worldObjectsAtTime, worldObjectVisible, worldObjectInBounds, worldWarni
 import { createReplayFogMaterial } from './fog-material.js';
 import { getSourceEffectMaterial } from './source-materials.js';
 import { normalizeMapFog, mapFogStateAtTime } from './map-fog.js';
+import { MAP_LOOT_ZOMBIE_ICON_URL } from './map-loot-style.js';
+import { tr } from './i18n.js';
 
 const LABELS = { item: '掉落物', placed_object: '放置物', mine: '孢子地雷', zombie: '蘑菇僵尸', zombie_spawn: '僵尸生成点', sleep_fog: '昏睡雾', spore_cloud: '孢子云', fog_safe_zone: '灯光保护区' };
 function disposeTree(root) {
@@ -67,7 +69,8 @@ export class WorldRenderer {
     const item = resolveItemAsset(this.pack, object);
     const entry = exact || kindFallback || item?.entry;
     return { modelUrl: resolveGameAssetUrl(this.pack, entry?.worldModel || entry?.model),
-      iconUrl: resolveGameAssetUrl(this.pack, entry?.icon) || item?.iconUrl,
+      iconUrl: object.kind === 'zombie' && object.source === 'photon-observed-zombie' ? MAP_LOOT_ZOMBIE_ICON_URL
+        : resolveGameAssetUrl(this.pack, entry?.icon) || item?.iconUrl,
       name: entry?.name || item?.name || LABELS[object.kind] || object.prefabName };
   }
 
@@ -205,7 +208,8 @@ export class WorldRenderer {
       entry.warning = worldWarning(object, players);
       if (entry.warning) this.alerts.push(entry.warning);
       const enemy = ['zombie', 'zombie_spawn'].includes(object.kind);
-      entry.group.visible = this.enabled && (!enemy || Boolean(entry.warning));
+      const observedZombie = object.kind === 'zombie' && object.source === 'photon-observed-zombie';
+      entry.group.visible = this.enabled && (!enemy || observedZombie || Boolean(entry.warning));
       entry.group.position.fromArray(object.pos).sub(this.origin);
       entry.group.quaternion.fromArray(object.rot).normalize();
       if (['sleep_fog', 'spore_cloud'].includes(object.kind)) {
@@ -224,10 +228,15 @@ export class WorldRenderer {
       } else entry.group.scale.fromArray(object.scale);
       const distance = entry.warning ? ` · ${Math.round(entry.warning.distance)}m` : '';
       const name = ['item', 'placed_object'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
+      const zombieState = observedZombie ? {
+        sleeping: tr('未激活', 'Sleeping'), active: tr('已激活', 'Active'),
+        dead: tr('已死亡', 'Dead'), unknown: tr('状态待同步', 'State pending'),
+      }[object.state || 'unknown'] : null;
       entry.text.textContent = object.authority === 'map-baseline'
         ? ''
-        : `${name}${distance}${enemy ? entry.warning?.active ? ' · 已激活' : ' · 预警' : ''}${object.statusEnabled === false ? ' · 昏睡关闭' : ''}`;
-      entry.label.classList.toggle('is-danger', Boolean(entry.warning?.active));
+        : `${name}${distance}${observedZombie ? ` · ${zombieState}` : enemy ? entry.warning?.active ? ' · 已激活' : ' · 预警' : ''}${object.statusEnabled === false ? ' · 昏睡关闭' : ''}`;
+      entry.label.classList.toggle('is-danger', observedZombie ? object.state === 'active' : Boolean(entry.warning?.active));
+      entry.label.dataset.state = observedZombie ? object.state || 'unknown' : '';
       entry.label.dataset.kind = object.kind;
       entry.label.title = `${object.prefabName} · ${object.activity} · ${object.source}${entry.asset.modelUrl ? '' : ' · 图标/范围示意'}`;
       if (object.authority === 'map-baseline') entry.label.title = '';
@@ -269,7 +278,8 @@ export class WorldRenderer {
     const point = new THREE.Vector3();
     let count = 0;
     // Prewarned enemies are always prioritized over ordinary item labels.
-    const sorted = [...this.entries.values()].sort((a, b) => Number(Boolean(b.warning)) - Number(Boolean(a.warning)));
+    const priority = entry => entry.object.source === 'photon-observed-zombie' ? 2 : Number(Boolean(entry.warning));
+    const sorted = [...this.entries.values()].sort((a, b) => priority(b) - priority(a));
     for (const entry of sorted) {
       entry.label.hidden = true;
       if (!entry.group.visible || !this.enabled || count >= 36) continue;

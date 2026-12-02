@@ -110,7 +110,7 @@ test('ended watch snapshots expose retained Nadir facts while only confirmed dur
   trace.manifest.recorderVersion = '0.8.2';
   const state = { currentTime: trace.duration, trace,
     watch: { active: true, trace, status: 'ended', connection: 'connected', following: true } };
-  const nodes = new Map(), $ = id => { if (!nodes.has(id)) nodes.set(id, { dataset: {} }); return nodes.get(id); };
+  const nodes = new Map(), $ = id => { if (!nodes.has(id)) nodes.set(id, { dataset: {}, classList: { toggle() {} } }); return nodes.get(id); };
   const api = functions(['updateWatchStatus'], { state, $, watchProgressLabel, updateWatchShareUI() {},
     elements: { playButton: { classList: { toggle() {} }, setAttribute() {} } } });
   api.updateWatchStatus();
@@ -127,7 +127,7 @@ test('ended watch snapshots expose retained Nadir facts while only confirmed dur
 
 function watchNodes() {
   const nodes = new Map(), classes = new Set();
-  const $ = id => { if (!nodes.has(id)) nodes.set(id, { dataset: {}, classList: { toggle() {} }, setAttribute() {} }); return nodes.get(id); };
+  const $ = id => { if (!nodes.has(id)) nodes.set(id, { dataset: {}, classList: { toggle() {} }, setAttribute() {}, getAttribute() { return null; } }); return nodes.get(id); };
   const appShell = { classList: { add(...names) { names.forEach(name => classes.add(name)); }, remove(...names) { names.forEach(name => classes.delete(name)); }, toggle(name, value) { if (value) classes.add(name); else classes.delete(name); } } };
   return { $, classes, elements: { appShell, playButton: $('play'), segmentNavigator: $('navigator'), inspectorStageTools: $('stageTools') } };
 }
@@ -230,6 +230,8 @@ test('waiting UI explains airport preparation without showing a map, replay wind
   state.watch.status = 'ended'; api.updateWatchStatus();
   assert.equal(f.$('watchStatusText').textContent, '等待已结束');
   assert.equal(f.$('watchNoticeText').textContent, '等待已结束，本次尚未开始攀登');
+  assert.equal(f.$('watchNotice').hidden, true);
+  assert.equal(f.$('watchEnded').hidden, false);
   assert.equal(f.$('watchTimeStatus').textContent, '');
   state.watch.trace = makeTrace(); state.watch.awaitingRun = false; state.watch.status = 'live'; api.updateWatchStatus();
   assert.equal(f.classes.has('watch-empty'), false); assert.equal(f.$('watchCamera').hidden, false);
@@ -249,7 +251,7 @@ test('packet navigation distinguishes joining, confirmed terminal and departure'
   assert.equal(f.classes.has('watch-airport'), true);
   assert.match(f.$('watchNoticeText').textContent, /登机后/);
   watch.connection = 'reconnecting'; api.updateWatchStatus();
-  assert.equal(f.classes.has('watch-airport'), false);
+  assert.equal(f.classes.has('watch-airport'), true, 'a polling reconnect keeps the observed airport and player positions visible');
   Object.assign(watch, { connection: 'connected', trace: makeTrace() }); api.updateWatchStatus();
   assert.equal(f.classes.has('watch-airport'), false);
 });

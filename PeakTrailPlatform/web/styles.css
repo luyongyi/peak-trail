@@ -1547,7 +1547,7 @@ button:disabled {
 .trail-player-portrait img { width: 100%; height: 100%; object-fit: contain; }
 .trail-player-portrait, .trail-player-group-portrait { transition: opacity 120ms linear; }
 .trail-player-label[data-occluded="true"] .trail-player-portrait,
-.trail-player-group-portrait[data-occluded="true"] { opacity: .45; }
+.trail-player-group-portrait[data-occluded="true"] { opacity: .65; }
 .trail-player-labels.is-navigation .trail-player-label.has-player-portrait .trail-player-portrait {
   border: 0;
   border-radius: 0;
@@ -1556,6 +1556,9 @@ button:disabled {
   overflow: visible;
 }
 .trail-player-labels.is-navigation .trail-player-portrait img { filter: drop-shadow(0 1px 2px #000b); }
+.trail-player-labels.is-navigation .trail-player-label[data-occluded="true"] .trail-player-portrait img {
+  filter: drop-shadow(0 0 .65px #fff) drop-shadow(0 1px 1px #000);
+}
 .trail-player-name {
   display: none;
   max-width: min(90px, calc(var(--portrait-size, 30px) * 3));
@@ -3466,7 +3469,7 @@ body:has(.app-shell[data-workspace-mode="watch"]) { overflow: hidden; }
 .app-shell[data-workspace-mode="watch"].watch-empty { grid-template-rows: var(--watch-header-height) minmax(0, 1fr); }
 .app-shell[data-workspace-mode="watch"].watch-empty .timeline-panel,
 .app-shell[data-workspace-mode="watch"].watch-empty .inspector { display: none; }
-.app-shell[data-workspace-mode="watch"].watch-empty .viewport-panel > :not(#watchNotice):not(#sceneCanvas):not(.viewport-fade),
+.app-shell[data-workspace-mode="watch"].watch-empty .viewport-panel > :not(#watchNotice):not(#watchEnded):not(#airportPlayers):not(#airportPlan):not(#sceneCanvas):not(.viewport-fade),
 .app-shell[data-workspace-mode="watch"].watch-empty:not(.watch-airport) #sceneCanvas { visibility: hidden; pointer-events: none; }
 .app-shell[data-workspace-mode="watch"].watch-empty #watchNotice { top: 50%; }
 .app-shell[data-workspace-mode="watch"].watch-airport #watchNotice {
@@ -3474,6 +3477,32 @@ body:has(.app-shell[data-workspace-mode="watch"]) { overflow: hidden; }
   width: max-content; max-width: calc(100% - 32px); padding: 5px 12px; pointer-events: none;
 }
 .watch-airport #watchNoticeText { font-size: 12px; }
+
+.airport-plan { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box;
+  padding: 40px 24px; object-fit: contain; background: #101c16; z-index: 4; transform: scaleX(-1); }
+.airport-players { position: absolute; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; }
+.airport-plan[hidden], .airport-players[hidden], .airport-player[hidden], .airport-player img[hidden],
+.airport-player span[hidden], .watch-ended-card[hidden] { display: none; }
+.airport-player { position: absolute; top: 0; left: 0; width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  display: grid; place-items: center; filter: drop-shadow(0 1px 2px #09110dcc); }
+.airport-player img { width: 40px; height: 40px; object-fit: contain; }
+.airport-player-fallback { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent); color: var(--bg); font-size: 14px; font-weight: 700; }
+.airport-player-name { position: absolute; top: 38px; left: 50%; transform: translateX(-50%);
+  color: #fffbe7; font-size: 11px; white-space: nowrap; text-shadow: 0 1px 3px #000; }
+.watch-ended-card { position: absolute; z-index: 9; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: grid; justify-items: center; gap: 16px; width: min(440px, calc(100% - 32px)); padding: 30px 24px;
+  border: 1px solid var(--line-strong); border-radius: 18px; background: #122018f5; text-align: center;
+  box-shadow: 0 14px 50px #0004; }
+.watch-ended-card h1 { margin: 0; font-size: clamp(22px, 4vw, 30px); }
+.watch-ended-card p { margin: 0; color: var(--muted-strong); font-size: 14px; line-height: 1.6; }
+.watch-ended-symbol { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%;
+  background: #d3d8a318; color: var(--accent-strong); font-size: 26px; }
+.watch-ended-actions { display: flex; gap: 12px; width: 100%; }
+.watch-ended-actions .button { flex: 1; justify-content: center; min-height: 48px; padding: 12px 14px; font-size: 15px; }
+.watch-ended-card.has-path { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 16px 20px; gap: 10px; }
+.watch-ended-card.has-path .watch-ended-symbol { display: none; }
+.watch-ended-card.has-path h1 { font-size: 20px; }
 
 /* Keep fullscreen and wake feedback outside the viewport hidden by airport waiting. */
 .top-actions { position: relative; }

@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { PerspectiveCamera, Vector3 } from "../../vendor/three/0.180.0/build/three.module.js";
+import { parseGlb } from "../../tools/offline-maps/export-loot-from-geometry.mjs";
+import { mergeAirportPlayers, airportPositionAt, projectAirportPosition, projectAirportPlan, createAirportPlayers } from "../src/airport-players.js";
+
+const roster = [{ playerId: "p1", nickname: "Mylu" }];
+const update = fields => ({ reset: true, participants: roster, records: [], samples: [], ...fields });
+const observation = (t, pos) => ({ playerId: "p1", t, pos });
+
+test("airport uses both sample milliseconds and motion seconds, replaces scenes, and drops departed actors", () => {
+  let players = mergeAirportPlayers(new Map(), update({ records: [{ ...observation(1000, [1, 2, 3]), type: "sample" }],
+    samples: [observation(2, [3, 2, 3]), { playerId: "p2", t: 3, pos: [1, 2, 3] }] }));
+  assert.equal(players.size, 1);
+  assert.deepEqual(airportPositionAt(players.get("p1"), 1.5), [2, 2, 3]);
+  players = mergeAirportPlayers(players, update({ reset: false, samples: [observation(2, [4, 2, 3])] }));
+  assert.deepEqual(players.get("p1").samples.map(s => s.t), [1, 2]);
+  assert.deepEqual(airportPositionAt(players.get("p1"), 5), [4, 2, 3]);
+  players = mergeAirportPlayers(players, update({ samples: [observation(7, [-5.586, 1.237, 72.293])] }));
+  assert.equal(players.get("p1").samples.length, 1);
+  assert.equal(mergeAirportPlayers(players, update({ reset: false, participants: [] })).size, 0);
+});
+
+test("airport keeps bounded interpolation history and never interpolates a teleport", () => {
+  const players = mergeAirportPlayers(new Map(), update({ samples: Array.from({ length: 500 }, (_, i) => observation(i, [i, 1, 72])) }));
+  assert.equal(players.get("p1").samples.length, 160);
+  const teleported = mergeAirportPlayers(new Map(), update({ samples: [observation(1, [0, 1, 72]), observation(2, [30, 1, 72])] })).get("p1");
+  assert.deepEqual(airportPositionAt(teleported, 1.5), [0, 1, 72]);
+  assert.deepEqual(airportPositionAt(teleported, 2), [30, 1, 72]);
+});
+
+test("native floor fallback is copied byte-for-byte and coordinates match its exported native bounds", () => {
+  const glbBytes = readFileSync(new URL("../src/airport/26542162.glb", import.meta.url));
+  const { json, binary } = parseGlb(glbBytes), material = json.materials.find(m => m.name === "Airport native floor");
+  assert.deepEqual(material.extras.viewportWorldX, [-40, 48]);
+  assert.deepEqual(material.extras.viewportWorldZ, [44, 152]);
+  const texture = json.textures[material.pbrMetallicRoughness.baseColorTexture.index], image = json.images[texture.source];
+  const view = json.bufferViews[image.bufferView];
+  const bytes = readFileSync(new URL("../src/airport/26542162-floor.jpg", import.meta.url));
+  assert.deepEqual(bytes, binary.subarray(view.byteOffset, view.byteOffset + view.byteLength));
+  const source = JSON.parse(readFileSync(new URL("../src/airport/26542162-floor-source.json", import.meta.url)));
+  const sha = b => createHash("sha256").update(b).digest("hex");
+  assert.equal(sha(bytes), source.imageSha256); assert.equal(sha(glbBytes), source.sourceSha256);
+  assert.deepEqual(projectAirportPlan([-40, 1, 152], 928, 1160), { x: 904, y: 40 });
+  assert.deepEqual(projectAirportPlan([48, 1, 44], 928, 1160), { x: 24, y: 1120 });
+  const actual = projectAirportPlan([-5.5863814, 1.2377052, 72.29304], 928, 1160);
+  assert.ok(Math.abs(actual.x - 559.863814) < 1e-6);
+  assert.ok(Math.abs(actual.y - 837.0696) < 1e-6);
+});
+
+test("the 2D fallback mirrors native art and positions to the default 3D airport direction", () => {
+  const camera = new PerspectiveCamera(60, 1, .1, 1000);
+  camera.position.set(4, 100, 50); camera.lookAt(4, 0, 98); camera.updateMatrixWorld();
+  const center = [4, 1, 98], positiveX = [14, 1, 98], positiveZ = [4, 1, 108];
+  for (const project of [p => projectAirportPlan(p, 600, 600), p => projectAirportPosition(p, camera, 600, 600)]) {
+    assert.ok(project(positiveX).x < project(center).x, "+X must point left in both modes");
+    assert.ok(project(positiveZ).y < project(center).y, "+Z must point up in both modes");
+  }
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.airport-plan\s*\{[^}]*transform:\s*scaleX\(-1\)/);
+});
+
+test("3D airport player projection uses raw native XYZ without climbing origin/height/Z transforms", () => {
+  const pose = [-5.5863814, 1.2377052, 72.29304], camera = new PerspectiveCamera(60, 1, .1, 1000);
+  camera.position.set(pose[0], pose[1] + 50, pose[2] - 20); camera.lookAt(new Vector3(...pose)); camera.updateMatrixWorld();
+  const point = projectAirportPosition(pose, camera, 600, 600);
+  assert.ok(Math.abs(point.x - 300) < 1e-6 && Math.abs(point.y - 300) < 1e-6);
+  assert.equal(projectAirportPosition([0, NaN, 0], camera, 600, 600), null);
+});
+
+function dom() {
+  const make = () => ({ children: [], hidden: false, style: {}, classList: { toggle() {} }, ownerDocument: { createElement: () => make() },
+    append(...nodes) { this.children.push(...nodes); }, replaceChildren() { this.children = []; },
+    remove() { this.removed = true; }, removeAttribute(name) { delete this[name]; }, clientWidth: 928, clientHeight: 1160 });
+  return make();
+}
+
+test("no-WebGL fallback displays an observed player and stale portrait requests cannot restore a departed actor", async () => {
+  const root = dom(), pending = [];
+  const overlay = createAirportPlayers(root, { now: () => 0, renderPortrait: () => new Promise(resolve => pending.push(resolve)) });
+  overlay.update(update({ records: [{ type: "appearance", playerId: "p1", t: 0, appearance: { ready: true, skinIndex: 2 } }],
+    samples: [observation(1, [-5.5863814, 1.2377052, 72.29304])] }));
+  overlay.setAssetPack({ gameBuildId: "26542162", schemaVersion: 1, catalogUrl: new URL("https://example.test/assets.json") });
+  overlay.render(null, true, true, true);
+  assert.equal(root.hidden, false); assert.equal(root.children[0].hidden, false);
+  assert.match(root.children[0].style.transform, /559\.863814/);
+  const old = root.children[0]; overlay.clear();
+  for (const resolve of pending) resolve({ dataUrl: "data:image/png;base64,stale" });
+  await Promise.resolve();
+  assert.equal(root.hidden, true); assert.equal(root.children.length, 0);
+  assert.equal(old.children[0].src, undefined);
+});
+
+test("empty polls and a new packet cannot rewind the displayed airport position", () => {
+  const root = dom(); let clock = 0;
+  const overlay = createAirportPlayers(root, { now: () => clock });
+  overlay.update(update({ samples: [observation(1, [0, 1, 72]), observation(2, [5, 1, 72])] }));
+  clock = 500; overlay.render(null, true, false, true);
+  const before = root.children[0].style.transform;
+  overlay.update(update({ reset: false })); overlay.render(null, true, false, true);
+  assert.equal(root.children[0].style.transform, before);
+  overlay.update(update({ reset: false, samples: [observation(2.1, [6, 1, 72])] }));
+  overlay.render(null, true, false, true);
+  assert.equal(root.children[0].style.transform, before);
+});
+
+test("an ended airport capture exposes large home and room actions instead of a blank waiting notice", () => {
+  const source = readFileSync(new URL("../src/app.js", import.meta.url), "utf8").match(/^function updateWatchStatus\([^]*?^\}/m)[0];
+  const nodes = new Map(), node = id => {
+    if (!nodes.has(id)) nodes.set(id, { hidden: true, dataset: {}, classList: { toggle() {} }, setAttribute() {}, getAttribute() { return null; } });
+    return nodes.get(id);
+  };
+  const state = { watch: { active: true, kind: "packet", status: "ended", connection: "ended", captureStatus: "completed",
+    id: "PDPM62M9.7C2EAE886FDF3D73AFD5", airport: true, airportModelAvailable: true, trace: null } };
+  const ports = { state, viewer: { setAirportVisible: () => "ready" }, elements: { appShell: node("shell"), playButton: node("play") },
+    $: node, tr: zh => zh, watchText: text => text, watchProgressLabel: () => "", updateWatchShareUI() {},
+    syncNavigationSupply() {}, packetStop: { update() {} } };
+  new Function(...Object.keys(ports), `${source}; updateWatchStatus();`)(...Object.values(ports));
+  assert.equal(node("watchEnded").hidden, false); assert.equal(node("watchNotice").hidden, true);
+  assert.equal(node("watchEndedHome").textContent, "返回首页"); assert.equal(node("watchEndedJoin").textContent, "重新进房");
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /id="watchEndedHome" href="\.\/index\.html"/);
+  assert.match(html, /id="watchEndedJoin" href="\.\/record\.html"/);
+});

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL } from "./map-loot-style.js";
+import { buildWarningContours } from "./map-warning-contours.js";
 
 export { lootTypeStyle, LOOT_TYPE_STYLES, MAP_LOOT_MAX_BEAM_HEIGHT } from "./map-loot-style.js";
 
@@ -294,7 +295,10 @@ export class MapLootOverlay {
         this.resources.ring.count = this.resources.ringXray.count = 0;
         this.resources.cap.geometry.setDrawRange(0, 0);
       }
-      if (this.warningResources) this.warningResources.ring.count = this.warningResources.xray.count = 0;
+      if (this.warningResources) {
+        this.warningResources.ring.geometry.setDrawRange(0, 0);
+        this.warningResources.groups = [];
+      }
       return this;
     }
     this.ensureCapacity(visible.length);
@@ -353,40 +357,66 @@ export class MapLootOverlay {
     const markers = this.visibleMarkers.filter(marker => marker.type === "animal-mushroom-zombie"
       && Number.isFinite(marker.warningRadius) && marker.warningRadius > 0 && marker.warningRadius <= 100);
     if (!markers.length) {
-      if (this.warningResources) this.warningResources.ring.count = this.warningResources.xray.count = 0;
+      if (this.warningResources) {
+        this.warningResources.ring.geometry.setDrawRange(0, 0);
+        this.warningResources.groups = [];
+      }
       return;
     }
     if (!this.warningResources) {
-      // A horizontal reference at the source spawn elevation. The actual AI
-      // tests a 3D distance plus gaze and line of sight, not this flat circle.
-      const geometry = new THREE.RingGeometry(0.985, 1, 96);
-      geometry.rotateX(-Math.PI / 2);
+      const geometry = new THREE.BufferGeometry();
       const materials = [0.90, 0.45].map((opacity, index) => new THREE.MeshBasicMaterial({
         color: "#ef625b", transparent: true, opacity, depthTest: true,
         depthFunc: index ? THREE.GreaterDepth : THREE.LessEqualDepth,
         depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       }));
-      const ring = new THREE.InstancedMesh(geometry, materials[0], this.capacity);
-      const xray = new THREE.InstancedMesh(geometry, materials[1], this.capacity);
-      xray.instanceMatrix = ring.instanceMatrix;
-      ring.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const ring = new THREE.Mesh(geometry, materials[0]);
+      const xray = new THREE.Mesh(geometry, materials[1]);
       for (const [mesh, name, order] of [[xray, "loot-warning-ranges-occluded", 29], [ring, "loot-warning-ranges", 30]]) {
         mesh.name = name; mesh.renderOrder = order; mesh.frustumCulled = false;
         this.root.add(mesh);
       }
-      this.warningResources = { ring, xray };
+      this.warningResources = { ring, xray, vertexCapacity: 0, groups: [] };
     }
-    const { origin, heightScale } = this.context, { ring, xray } = this.warningResources;
-    const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion(), center = new THREE.Vector3(), scale = new THREE.Vector3();
-    markers.forEach((marker, index) => {
-      center.set(marker.pos[0] - origin[0], (marker.pos[1] - origin[1]) * heightScale + 0.16, marker.pos[2] - origin[2]);
-      scale.set(marker.warningRadius, 1, marker.warningRadius);
-      matrix.compose(center, rotation, scale); ring.setMatrixAt(index, matrix);
-    });
-    ring.count = xray.count = markers.length;
-    ring.instanceMatrix.needsUpdate = true;
-    ring.computeBoundingSphere();
-    xray.boundingSphere = ring.boundingSphere;
+    const { groups } = buildWarningContours(markers);
+    const resources = this.warningResources, { ring, xray } = resources;
+    const loops = groups.flatMap(group => group.loops);
+    const vertexCount = loops.reduce((sum, loop) => sum + (loop.length - 1) * 6, 0);
+    if (resources.vertexCapacity < vertexCount) {
+      // Retire the previous geometry explicitly so growing contours cannot
+      // leave replaced WebGL attribute buffers behind.
+      ring.geometry.dispose();
+      const geometry = new THREE.BufferGeometry();
+      resources.vertexCapacity = 2 ** Math.ceil(Math.log2(Math.max(512, vertexCount)));
+      geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(resources.vertexCapacity * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      ring.geometry = xray.geometry = geometry;
+    }
+    resources.groups = groups;
+    if (!vertexCount) { ring.geometry.setDrawRange(0, 0); return; }
+    const positions = ring.geometry.getAttribute("position"), { origin, heightScale } = this.context;
+    let cursor = 0;
+    const write = point => positions.setXYZ(cursor++, point[0] - origin[0], (point[1] - origin[1]) * heightScale + 0.16, point[2] - origin[2]);
+    for (const loop of loops) {
+      const count = loop.length - 1;
+      // CCW XZ contours: keep their outside edge at the native radius and
+      // draw a 0.3 m ribbon inward. Bounded miters avoid spikes in narrow joins.
+      const inside = loop.slice(0, count).map((point, index) => {
+        const previous = loop[(index + count - 1) % count], next = loop[(index + 1) % count];
+        const ax = point[0] - previous[0], az = point[2] - previous[2], al = Math.hypot(ax, az) || 1;
+        const bx = next[0] - point[0], bz = next[2] - point[2], bl = Math.hypot(bx, bz) || 1;
+        let nx = -az / al - bz / bl, nz = ax / al + bx / bl;
+        const length = Math.hypot(nx, nz);
+        if (length < 1e-8) { nx = -bz / bl; nz = bx / bl; } else { nx /= length; nz /= length; }
+        const offset = Math.min(0.75, 0.3 / Math.max(0.4, nx * (-bz / bl) + nz * (bx / bl)));
+        return [point[0] + nx * offset, point[1], point[2] + nz * offset];
+      });
+      for (let i = 0; i < count; i++) {
+        const j = (i + 1) % count;
+        for (const point of [loop[i], loop[j], inside[i], inside[i], loop[j], inside[j]]) write(point);
+      }
+    }
+    positions.needsUpdate = true;
+    ring.geometry.setDrawRange(0, vertexCount);
   }
 
   ensureCapacity(count) {

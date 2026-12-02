@@ -6,12 +6,13 @@ import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import * as THREE from "../../vendor/three/0.180.0/build/three.module.js";
 import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL } from "../src/map-loot-style.js";
+import { buildWarningContours } from "../src/map-warning-contours.js";
 
 const source = (await readFile(new URL("../src/map-loot-overlay.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "")
   .replace(/^export \{.*;\r?\n/gm, "")
   .replace("export class MapLootOverlay", "class MapLootOverlay");
-const MapLootOverlay = new Function("THREE", "lootTypeStyle", "MAP_LOOT_MAX_BEAM_HEIGHT", "MAP_LOOT_ZOMBIE_ICON_URL", `${source}\nreturn MapLootOverlay;`)(THREE, lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL);
+const MapLootOverlay = new Function("THREE", "lootTypeStyle", "MAP_LOOT_MAX_BEAM_HEIGHT", "MAP_LOOT_ZOMBIE_ICON_URL", "buildWarningContours", `${source}\nreturn MapLootOverlay;`)(THREE, lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL, buildWarningContours);
 const sceneSource = (await readFile(new URL("../src/scene.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "").replace("export class TrailScene", "class TrailScene");
 const TrailScene = new Function("THREE", "tr", "formatNumber", `${sceneSource}\nreturn TrailScene;`)(THREE, i18n.tr, i18n.formatNumber);
@@ -175,7 +176,7 @@ test("unchanged context, filter sets and fresh equal placement arrays do not upl
   overlay.dispose();
 });
 
-test("zombie candidates use a distinct face and bounded metre-scale horizontal warning circles", () => {
+test("zombie warning ribbons retain native radius, one Z mirror and height scaling without repeated uploads", () => {
   const overlay = new MapLootOverlay(), world = new THREE.Group();
   world.scale.z = -1; world.add(overlay.root);
   const zombie = marker({ id: "zombie", type: "animal-mushroom-zombie", category: "animal", warningRadius: 20,
@@ -183,37 +184,58 @@ test("zombie candidates use a distinct face and bounded metre-scale horizontal w
   overlay.setData([zombie, marker({ id: "capybara", type: "animal-capybara", category: "animal" })]);
   overlay.setContext({ origin: [100, 200, 300], heightScale: 5 });
   const { ring, xray } = overlay.warningResources;
-  assert.equal(ring.count, 1); assert.equal(xray.count, 1);
-  assert.equal(ring.instanceMatrix, xray.instanceMatrix);
+  assert.equal(ring.isMesh, true); assert.equal(xray.isMesh, true);
+  assert.notEqual(ring.isInstancedMesh, true); assert.notEqual(xray.isInstancedMesh, true);
   assert.equal(ring.geometry, xray.geometry);
+  assert.equal(overlay.warningResources.groups.length, 1);
+  assert.equal(overlay.warningResources.groups[0].loops.length, 1);
   assert.equal(overlay.resources.capKinds.getX(0), 3);
   assert.equal(overlay.resources.capKinds.getX(1), 2);
   assert.equal(lootTypeStyle(zombie.type, "animal").kind, "zombie");
   assert.match(overlay.resources.cap.material.fragmentShader, /float mushroomFace/);
-  close(new THREE.Vector3().setFromMatrixPosition(matrixAt(ring)).toArray(), [3, 20.16, 5]);
-  close(new THREE.Vector3().setFromMatrixScale(matrixAt(ring)).toArray(), [20, 1, 20]);
   world.updateMatrixWorld(true);
-  const matrix = new THREE.Matrix4().multiplyMatrices(ring.matrixWorld, matrixAt(ring));
-  close(new THREE.Vector3(1, 0, 0).applyMatrix4(matrix).toArray(), [23, 20.16, -5]);
-  close(new THREE.Vector3(0, 0, 1).applyMatrix4(matrix).toArray(), [3, 20.16, -25]);
+  const checkCircle = radius => {
+    const positions = ring.geometry.getAttribute("position"), count = ring.geometry.drawRange.count;
+    assert.ok(count > 0 && count % 6 === 0);
+    const bounds = new THREE.Box3(), point = new THREE.Vector3();
+    for (let offset = 0; offset < count; offset += 6) {
+      for (let vertex = 0; vertex < 6; vertex++) {
+        point.fromBufferAttribute(positions, offset + vertex).applyMatrix4(ring.matrixWorld);
+        assert.ok(point.toArray().every(Number.isFinite));
+        assert.ok(Math.abs(point.y - 20.16) < .0001, "height changes only the real anchor, never the horizontal radius");
+        const distance = Math.hypot(point.x - 3, point.z + 5);
+        assert.ok(distance <= radius + .0001 && distance >= radius - .8, "ribbon stays within the native warning radius");
+        if (vertex === 0 || vertex === 1) {
+          assert.ok(Math.abs(distance - radius) < .0001, "outside vertices lie on the source circle");
+          bounds.expandByPoint(point);
+        }
+      }
+    }
+    close(bounds.getCenter(new THREE.Vector3()).toArray(), [3, 20.16, -5]);
+    assert.ok(bounds.max.x - bounds.min.x > radius * 1.99);
+    assert.ok(bounds.max.z - bounds.min.z > radius * 1.99);
+  };
+  checkCircle(20);
   assert.equal(ring.material.depthWrite, false);
   assert.equal(xray.material.depthFunc, THREE.GreaterDepth);
   assert.ok(xray.material.opacity < ring.material.opacity);
   assert.ok(xray.material.opacity >= ring.material.opacity / 3, 'terrain-hidden reference must remain readable');
-  assert.ok(ring.boundingSphere.radius >= 20);
   assert.equal(ring.frustumCulled, false);
-  const version = ring.instanceMatrix.version;
+  assert.equal(xray.frustumCulled, false);
+  const geometry = ring.geometry, version = geometry.getAttribute("position").version;
   overlay.setData([{ ...zombie }, marker({ id: "capybara", type: "animal-capybara", category: "animal" })]);
-  assert.equal(ring.instanceMatrix.version, version, "same placement does not upload warning matrices again");
+  assert.equal(ring.geometry, geometry);
+  assert.equal(geometry.getAttribute("position").version, version, "same placement does not upload warning vertices again");
   overlay.setData([{ ...zombie, warningRadius: 12 }]);
-  assert.ok(ring.instanceMatrix.version > version);
-  close(new THREE.Vector3().setFromMatrixScale(matrixAt(ring)).toArray(), [12, 1, 12]);
+  assert.equal(ring.geometry, geometry);
+  assert.ok(geometry.getAttribute("position").version > version);
+  checkCircle(12);
   overlay.setContext({ activeSegment: 2 });
-  assert.equal(ring.count, 0); assert.equal(xray.count, 0);
+  assert.equal(ring.geometry.drawRange.count, 0); assert.equal(xray.geometry.drawRange.count, 0);
   overlay.setContext({ activeSegment: 1 }).setFilters({ types: [] });
-  assert.equal(ring.count, 0);
+  assert.equal(ring.geometry.drawRange.count, 0);
   overlay.setFilters({ types: [zombie.type] });
-  assert.equal(ring.count, 1);
+  assert.ok(ring.geometry.drawRange.count > 0);
   let geometryDisposed = 0, materialDisposed = 0;
   ring.geometry.addEventListener("dispose", () => geometryDisposed++);
   ring.material.addEventListener("dispose", () => materialDisposed++);
@@ -222,7 +244,7 @@ test("zombie candidates use a distinct face and bounded metre-scale horizontal w
   assert.equal(overlay.warningResources, null);
 });
 
-test("warning circles ignore other types and invalid ranges, and survive a capacity rebuild", () => {
+test("warning contours ignore invalid ranges and merge 65 overlapping candidates after a capacity rebuild", () => {
   const overlay = new MapLootOverlay();
   const zombie = marker({ type: "animal-mushroom-zombie", category: "animal", warningRadius: 20 });
   overlay.setData([marker({ warningRadius: 20 }), ...[undefined, 0, -1, NaN, Infinity, 101, "20"].map((warningRadius, index) =>
@@ -234,11 +256,43 @@ test("warning circles ignore other types and invalid ranges, and survive a capac
   overlay.setData(Array.from({ length: 65 }, (_, index) => ({ ...zombie, id: `zombie-${index}`, pos: [index, 2, 3] })));
   assert.equal(disposed, 1);
   assert.notEqual(overlay.warningResources, first);
-  assert.equal(overlay.warningResources.ring.count, 65);
-  assert.equal(overlay.warningResources.xray.count, 65);
+  const resources = overlay.warningResources;
+  assert.equal(resources.groups.length, 1);
+  assert.equal(resources.groups[0].loops.length, 1);
+  assert.ok(resources.ring.geometry.drawRange.count > 0);
+  assert.equal(resources.ring.geometry, resources.xray.geometry);
+  assert.equal(overlay.root.children.filter(child => child.name.startsWith("loot-warning-ranges")).length, 2);
   overlay.clear();
-  assert.equal(overlay.warningResources.ring.count, 0);
+  assert.equal(resources.ring.geometry.drawRange.count, 0);
+  assert.equal(resources.xray.geometry.drawRange.count, 0);
   overlay.dispose();
+});
+
+test("more contour vertices retire shared geometry once without rebuilding marker capacity or materials", () => {
+  const overlay = new MapLootOverlay();
+  const zombie = marker({ type: "animal-mushroom-zombie", category: "animal", warningRadius: 20 });
+  const input = Array.from({ length: 16 }, (_, index) => ({ ...zombie, id: `zombie-${index}`, pos: [0, 2, 3] }));
+  overlay.setData(input);
+  const warning = overlay.warningResources, beacons = overlay.resources, capacity = overlay.capacity;
+  const oldGeometry = warning.ring.geometry, materials = [warning.ring.material, warning.xray.material];
+  let oldDisposals = 0, materialDisposals = 0;
+  oldGeometry.addEventListener("dispose", () => oldDisposals++);
+  for (const material of materials) material.addEventListener("dispose", () => materialDisposals++);
+  overlay.setData(input.map((entry, index) => ({ ...entry, pos: [index * 100, 2, 3] })));
+  assert.equal(overlay.capacity, capacity);
+  assert.equal(overlay.resources, beacons);
+  assert.equal(overlay.warningResources, warning);
+  assert.equal(warning.groups.length, 16);
+  assert.equal(oldDisposals, 1);
+  assert.notEqual(warning.ring.geometry, oldGeometry);
+  assert.equal(warning.ring.geometry, warning.xray.geometry);
+  assert.deepEqual([warning.ring.material, warning.xray.material], materials);
+  assert.equal(materialDisposals, 0);
+  let finalDisposals = 0;
+  warning.ring.geometry.addEventListener("dispose", () => finalDisposals++);
+  overlay.dispose(); overlay.dispose();
+  assert.equal(oldDisposals, 1); assert.equal(finalDisposals, 1);
+  assert.equal(materialDisposals, 2);
 });
 
 test("native zombie portrait matches its current-build source receipt", async () => {

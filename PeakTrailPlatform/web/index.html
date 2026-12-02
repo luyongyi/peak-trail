@@ -286,6 +286,18 @@
 
           <div class="viewport-fade" aria-hidden="true"></div>
 
+          <img class="airport-plan" id="airportPlan" alt="机场平面图" hidden>
+          <div class="airport-players" id="airportPlayers" aria-label="机场玩家位置" hidden></div>
+          <section class="watch-ended-card" id="watchEnded" aria-labelledby="watchEndedTitle" hidden>
+            <span class="watch-ended-symbol" aria-hidden="true">✓</span>
+            <h1 id="watchEndedTitle">导航已结束</h1>
+            <p id="watchEndedDescription">本次行程已结束，可以返回首页或进入其他房间。</p>
+            <div class="watch-ended-actions">
+              <a class="button button-primary" id="watchEndedHome" href="./index.html">返回首页</a>
+              <a class="button button-ghost" id="watchEndedJoin" href="./record.html">重新进房</a>
+            </div>
+          </section>
+
           <div class="watch-notice" id="watchNotice" role="status" hidden>
             <strong id="watchNoticeText">正在连接直播…</strong>
             <button id="watchRetry" type="button" hidden>重新连接</button>
