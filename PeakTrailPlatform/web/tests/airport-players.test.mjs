@@ -106,6 +106,30 @@ test("empty polls and a new packet cannot rewind the displayed airport position"
   assert.equal(root.children[0].style.transform, before);
 });
 
+test("switching airport players centres the native camera and the fallback plan on the same observed player", () => {
+  const root = dom(), overlay = createAirportPlayers(root, { now: () => 0 }), plan = { style: {} };
+  const p1 = [-5, 1, 72], p2 = [8, 2, 100];
+  const participants = [...roster, { playerId: "p2", nickname: "Scout" }, { playerId: "p3", nickname: "Waiting" }];
+  overlay.update(update({ participants, samples: [observation(1, p1), { playerId: "p2", t: 1, pos: p2 }] }));
+  assert.deepEqual(overlay.followablePlayers().map(player => player.id), ["p1", "p2"]);
+  overlay.focus("p2");
+  const camera = new PerspectiveCamera(55, root.clientWidth / root.clientHeight, .1, 2000);
+  const target = new Vector3(4, 0, 80);
+  camera.position.set(4, 80, 40); camera.lookAt(target);
+  overlay.render({ camera, controls: { target } }, true);
+  assert.deepEqual(target.toArray(), p2);
+  assert.deepEqual(camera.position.clone().sub(target).toArray(), [0, 80, -40]);
+  const position = projectAirportPosition(p2, camera, root.clientWidth, root.clientHeight);
+  assert.ok(Math.abs(position.x - root.clientWidth / 2) < .001 && Math.abs(position.y - root.clientHeight / 2) < .001);
+  overlay.render(null, true, false, true, plan);
+  assert.equal(root.children[1].style.transform, "translate(464px, 580px)");
+  assert.ok(plan.style.translate, "the native floor and the participants pan together");
+  overlay.update(update({ reset: false, participants: roster }));
+  assert.equal(overlay.followTargetId, null);
+  overlay.render(null, true, false, true, plan);
+  assert.equal(plan.style.translate, "");
+});
+
 test("an ended airport capture exposes large home and room actions instead of a blank waiting notice", () => {
   const source = readFileSync(new URL("../src/app.js", import.meta.url), "utf8").match(/^function updateWatchStatus\([^]*?^\}/m)[0];
   const nodes = new Map(), node = id => {
@@ -116,7 +140,7 @@ test("an ended airport capture exposes large home and room actions instead of a 
     id: "PDPM62M9.7C2EAE886FDF3D73AFD5", airport: true, airportModelAvailable: true, trace: null } };
   const ports = { state, viewer: { setAirportVisible: () => "ready" }, elements: { appShell: node("shell"), playButton: node("play") },
     $: node, tr: zh => zh, watchText: text => text, watchProgressLabel: () => "", updateWatchShareUI() {},
-    syncNavigationSupply() {}, packetStop: { update() {} } };
+    syncNavigationSupply() {}, syncRoomPlayerNavigator() {}, packetStop: { update() {} } };
   new Function(...Object.keys(ports), `${source}; updateWatchStatus();`)(...Object.values(ports));
   assert.equal(node("watchEnded").hidden, false); assert.equal(node("watchNotice").hidden, true);
   assert.equal(node("watchEndedHome").textContent, "返回首页"); assert.equal(node("watchEndedJoin").textContent, "重新进房");

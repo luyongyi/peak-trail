@@ -20,6 +20,8 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
     if (text !== undefined) element.textContent = text; return element;
   }
   function warningNote(marker) {
+    if (marker?.type === "animal-gloom-frog") return tr("生成点虚线为 18 米距离参考。青蛙通常锁定正前方 ±14°、视线畅通的玩家，10 米内优先跳开。",
+      "Dashed 18 m guide at the spawn site. Frogs target scouts within 14° of their facing and clear sight, and hop away within 10 m.");
     if (marker?.type !== "animal-mushroom-zombie" || !Number.isFinite(marker.warningRadius)) return "";
     return tr(`随机预设点 · 红圈为 ${marker.warningRadius} 米水平参考；唤醒还取决于三维距离、视线及朝向。`,
       `Possible spawn · ${marker.warningRadius} m horizontal guide; waking also depends on 3D distance, line of sight and gaze.`);
@@ -60,6 +62,8 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
       + (!error && !pending && source?.itemCoverage === "partial" ? tr("\n此版本仍有部分物品点待整理", "\nSome item sites for this version are still being documented.") : "");
     const zombie = enabled && selected.has("animal-mushroom-zombie") ? markers.find(marker => marker.type === "animal-mushroom-zombie") : null;
     if (zombie) elements.mapLootStatus.textContent += `\n${warningNote(zombie)}`;
+    const frog = enabled && selected.has("animal-gloom-frog") && markers.find(marker => marker.type === "animal-gloom-frog");
+    if (frog) elements.mapLootStatus.textContent += `\n${warningNote(frog)}`;
     elements.mapLootRetry.hidden = !error;
     elements.mapLootEnabled.disabled = !source;
     elements.mapLootAll.disabled = elements.mapLootNone.disabled = !source;

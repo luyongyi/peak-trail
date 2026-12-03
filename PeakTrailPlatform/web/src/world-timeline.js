@@ -1,7 +1,7 @@
 import { tr } from './i18n.js';
 
 // World state is observation data, never inferred from player inventory events.
-const KINDS = new Set(['item', 'placed_object', 'mine', 'zombie', 'zombie_spawn', 'sleep_fog', 'spore_cloud', 'fog_safe_zone']);
+const KINDS = new Set(['item', 'placed_object', 'mine', 'zombie', 'zombie_spawn', 'sleep_fog', 'spore_cloud', 'fog_safe_zone', 'condor_target', 'frog']);
 const vector = (value, n) => Array.isArray(value) && value.length === n && value.every(Number.isFinite) ? [...value] : null;
 const finite = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const range = (value) => finite(value) !== null && value >= 0 ? value : null;
@@ -10,10 +10,18 @@ const dimensions = (value) => { const result = vector(value, 3); return result?.
 export function normalizeWorldObject(value) {
   if (!value || typeof value.objectId !== 'string' || !value.objectId || !KINDS.has(value.kind)) return null;
   const pos = vector(value.pos, 3);
-  if (!pos) return null;
+  const rot = vector(value.rot, 4);
+  if (value.kind === 'frog' && (!/^frog:[1-9]\d*$/.test(value.objectId)
+    || value.source !== 'photon-observed-frog' || value.activity !== 'grounded'
+    || range(value.positionTime) === null || !rot || Math.hypot(...rot) < 0.001)) return null;
+  if (value.kind === 'condor_target') {
+    if (value.source !== 'photon-observed-condor' || !/^condor:[1-9]\d*$/.test(value.objectId)
+      || typeof value.targetPlayerId !== 'string' || !value.targetPlayerId || value.targetPlayerId.length > 240
+      || !['swooping', 'carrying'].includes(value.activity)) return null;
+  } else if (!pos) return null;
   return {
     ...value, objectId: value.objectId.slice(0, 240), kind: value.kind, pos,
-    rot: vector(value.rot, 4) || [0, 0, 0, 1], scale: vector(value.scale, 3) || [1, 1, 1],
+    rot: rot || [0, 0, 0, 1], scale: vector(value.scale, 3) || [1, 1, 1],
     size: dimensions(value.size), radius: range(value.radius),
     activationRadius: range(value.activationRadius), warningRadius: range(value.warningRadius),
     prefabName: String(value.prefabName || ''), activity: String(value.activity || 'unknown'),
@@ -26,9 +34,12 @@ export function normalizeWorldRecord(record, t) {
   if (record.type !== 'world_snapshot' && record.type !== 'world_delta') return null;
   const raw = record.type === 'world_snapshot' ? record.objects : record.upserts;
   if (!Array.isArray(raw)) return null;
+  const scope = record.scope ?? null;
+  if (scope !== null && !['zombie', 'condor_target', 'frog'].includes(scope)) return null;
   const objects = raw.map(normalizeWorldObject).filter(Boolean);
+  if (scope && objects.some(object => object.kind !== scope)) return null;
   // A malformed full snapshot must not falsely remove all previously seen objects.
-  return { t, complete: record.type === 'world_snapshot' && record.complete === true && raw.length === objects.length,
+  return { t, scope, complete: record.type === 'world_snapshot' && record.complete === true && raw.length === objects.length,
     objects, removed: Array.isArray(record.removed) ? record.removed.filter((id) => typeof id === 'string') : [] };
 }
 
@@ -42,19 +53,23 @@ export function buildWorldTimeline(records = []) {
   for (const record of sorted) {
     const present = new Set(record.objects.map((object) => object.objectId));
     const removed = new Set(record.removed);
-    if (record.complete) for (const id of alive.keys()) if (!present.has(id)) removed.add(id);
+    if (record.complete) for (const [id, previous] of alive) {
+      if ((!record.scope || previous.kind === record.scope) && !present.has(id)) removed.add(id);
+    }
     for (const id of removed) {
+      if (record.scope && alive.get(id)?.kind !== record.scope) continue;
       if (alive.delete(id)) append(id, record.t, null);
     }
     for (const object of record.objects) {
       const fingerprint = JSON.stringify(object);
-      if (alive.get(object.objectId) !== fingerprint) {
-        alive.set(object.objectId, fingerprint);
+      if (alive.get(object.objectId)?.fingerprint !== fingerprint) {
+        alive.set(object.objectId, { kind: object.kind, fingerprint });
         append(object.objectId, record.t, object);
       }
     }
   }
   return { captured: sorted.length > 0, firstTime: sorted[0]?.t ?? null,
+    fogCaptured: sorted.some(record => !record.scope && record.fogCaptured !== false),
     lastTime: sorted.at(-1)?.t ?? null, recordCount: sorted.length, tracks };
 }
 
@@ -64,6 +79,7 @@ export function worldObjectsAtTime(timeline, time) {
     let low = 0, high = samples.length;
     while (low < high) { const mid = (low + high) >>> 1; if (samples[mid].t <= time) low = mid + 1; else high = mid; }
     const value = samples[low - 1]?.value;
+    if (value?.kind === 'frog' && (time < value.positionTime / 1000 || time >= (value.positionTime + 2000) / 1000)) continue;
     if (value) result.push(value);
   }
   return result;
@@ -74,6 +90,7 @@ export function worldObjectVisible(object) {
 }
 
 export function worldObjectInBounds(object, bounds) {
+  if (!object.pos) return false;
   if (!bounds) return true;
   const volume = ['sleep_fog', 'spore_cloud', 'fog_safe_zone'].includes(object.kind);
   const half = volume ? object.size?.map((n) => n / 2) || [object.radius || 0, object.radius || 0, object.radius || 0] : [0, 0, 0];

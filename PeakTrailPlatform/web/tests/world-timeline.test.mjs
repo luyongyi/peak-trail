@@ -41,11 +41,44 @@ test("malformed full snapshot is not mistaken for authoritative removal of old o
   assert.deepEqual(ids(timeline, 2), ["qa:item"]);
 });
 
+test("zombie snapshots and condor actions have independent lifetimes; only a full world covers fog", () => {
+  const condor = { objectId: "condor:755", kind: "condor_target", targetPlayerId: "p2", source: "photon-observed-condor", activity: "swooping" };
+  const action = normalizeWorldRecord({ type: "world_delta", scope: "condor_target", upserts: [condor] }, 1);
+  const zoo = objects => normalizeWorldRecord({ type: "world_snapshot", complete: true, scope: "zombie", objects }, 2);
+  const records = [action, zoo([object("z", { kind: "zombie" })]), { ...zoo([]), t: 3 }];
+  assert.deepEqual(ids(buildWorldTimeline(records), 3), ["condor:755"]);
+  assert.equal(buildWorldTimeline(records).fogCaptured, false);
+  assert.equal(worldObjectsAtTime(buildWorldTimeline(records), 3)[0].pos, null);
+  assert.equal(normalizeWorldObject({ ...condor, targetPlayerId: "" }), null);
+  assert.equal(normalizeWorldObject({ ...condor, activity: "giveup" }), null);
+  records.push(snapshot(4, []));
+  assert.deepEqual(ids(buildWorldTimeline(records), 4), []);
+  assert.equal(buildWorldTimeline(records).fogCaptured, true);
+});
+
 test("duplicate unchanged observations are compacted and same-ID respawns retain history", () => {
   const timeline = buildWorldTimeline([snapshot(0, [object()]), snapshot(1, [object()]), delta(2, [], ["qa:item"]), delta(3, [object()])]);
   assert.equal(timeline.tracks.get("qa:item").length, 3);
   assert.deepEqual(ids(timeline, 2), []);
   assert.deepEqual(ids(timeline, 3), ["qa:item"]);
+});
+
+test("frog snapshots require a grounded pose, expire at its observation time, and clear only their species", () => {
+  const frog = { objectId: "frog:1003", kind: "frog", source: "photon-observed-frog", activity: "grounded",
+    pos: [1, 2, 3], rot: [0, 0, 0, 1], positionTime: 2000 };
+  for (const invalid of [{ pos: null }, { objectId: "frog:0" }, { activity: "held" }, { rot: null },
+    { rot: [0, 0, 0, 0] }, { positionTime: -1 }, { source: "spawn-preset" }]) {
+    assert.equal(normalizeWorldObject({ ...frog, ...invalid }), null);
+  }
+  const snap = (t, objects) => normalizeWorldRecord({ type: "world_snapshot", scope: "frog", complete: true, objects }, t);
+  const records = [snapshot(0, [object("z", { kind: "zombie" })]), snap(2, [frog]), snap(3, [frog]),
+    snap(5, [{ ...frog, positionTime: 5000, pos: [1, 4, 6] }]), snap(6, [])];
+  const timeline = buildWorldTimeline(records);
+  assert.deepEqual(ids(timeline, 3.999), ["z", "frog:1003"]);
+  assert.deepEqual(ids(timeline, 4), ["z"]);
+  assert.deepEqual(worldObjectsAtTime(timeline, 5)[1].pos, [1, 4, 6]);
+  assert.deepEqual(ids(timeline, 6), ["z"]);
+  assert.deepEqual(ids(timeline, 2.5), ["z", "frog:1003"]);
 });
 
 test("timeline sorts out-of-order records without mutating source order", () => {

@@ -355,6 +355,41 @@ function observedZombies(raw) {
   return { zombieProjectionVersion: 1, zombies };
 }
 
+function observedCondorActions(raw, players) {
+  if (!Array.isArray(raw.condorActions) || raw.condorActions.length > 256 || !finite(raw.lastPacketSeconds, 1e9)) return {};
+  const roster = new Set(players.map(p => p.playerId));
+  const actions = [];
+  let previous = 0;
+  for (const action of raw.condorActions) {
+    if (!object(action) || !count(action.id) || action.id <= previous || !finite(action.t, 1e12)
+        || action.t < 0 || action.t > raw.lastPacketSeconds * 1000 + 0.01
+        || !/^condor:[1-9][0-9]{0,3}$/.test(action.objectId)
+        || !roster.has(action.playerId) || !["swooping", "carrying", "ended"].includes(action.activity)
+        || action.pos !== null && (!Array.isArray(action.pos) || action.pos.length !== 3
+          || !action.pos.every(n => finite(n, 1e7)))) return {};
+    actions.push({ id: action.id, t: action.t, objectId: action.objectId, playerId: action.playerId,
+      activity: action.activity, pos: action.pos });
+    previous = action.id;
+  }
+  return { condorActions: actions };
+}
+
+function observedFrogs(raw) {
+  if (!Array.isArray(raw.frogs) || raw.frogs.length > 128 || !finite(raw.lastPacketSeconds, 1e9)) return {};
+  const now = raw.lastPacketSeconds * 1000, frogs = [], seen = new Set();
+  for (const frog of raw.frogs) {
+    if (!object(frog) || !/^frog:[1-9][0-9]{0,9}$/.test(frog.objectId) || seen.has(frog.objectId)
+        || !finite(frog.positionTime, 1e12) || frog.positionTime < 0 || frog.positionTime > now + 0.01
+        || !Array.isArray(frog.pos) || frog.pos.length !== 3 || !frog.pos.every(n => finite(n, 1e7))
+        || !Array.isArray(frog.rotation) || frog.rotation.length !== 4 || !frog.rotation.every(n => finite(n, 1.001))
+        || Math.abs(Math.hypot(...frog.rotation) - 1) > 0.005) return {};
+    seen.add(frog.objectId);
+    if (now - frog.positionTime <= 2000) frogs.push({ objectId: frog.objectId, positionTime: frog.positionTime,
+      pos: frog.pos, rotation: frog.rotation });
+  }
+  return { frogs };
+}
+
 function liveDto(value, room, feature, request) {
   const capture = captureDto(value?.capture, room, feature), raw = value?.live;
   if (raw === null) return { capture, live: null };
@@ -432,6 +467,7 @@ function liveDto(value, room, feature, request) {
     && raw.projectionVersion === 1 && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip";
   return { capture, live: { sceneEpoch: raw.sceneEpoch, lastSequence: raw.lastSequence, records, manifest, ...motion,
     ...observedZombies(raw),
+    ...(auditedPose ? { ...observedCondorActions(raw, players), ...observedFrogs(raw) } : {}),
     ...(movements.length ? { movements } : {}),
     ...(airport ? { airportParticipants: participants } : {}),
     ...((manifest || airport) && baselines.size && motion.delivery !== "delta" ? { appearanceBaselines: [...baselines.values()] } : {}),

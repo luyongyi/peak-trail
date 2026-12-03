@@ -10,6 +10,46 @@ const MOVEMENTS = new Set(["rope", "climbing", "sprinting", "grounded", "off-gro
 const sequence = value => Number.isSafeInteger(value) && value >= 0;
 const inRange = (value, limit) => Number.isFinite(value) && Math.abs(value) <= limit;
 
+function readCondorActions(projection, manifest, after) {
+  const rows = projection.condorActions;
+  if (manifest?.gameBuildId !== "26542162" || !Array.isArray(rows) || rows.length > 256) return [];
+  const participants = new Set(manifest.participants?.map(p => p.playerId));
+  const changes = [];
+  let previous = 0;
+  for (const row of rows) {
+    if (!sequence(row?.id) || row.id <= previous || !inRange(row.t, 1e12) || row.t < 0
+        || !participants.has(row.playerId) || !/^condor:[1-9][0-9]{0,3}$/.test(row.objectId)
+        || !["swooping", "carrying", "ended"].includes(row.activity)
+        || row.pos !== null && (!Array.isArray(row.pos) || row.pos.length !== 3 || !row.pos.every(n => inRange(n, 1e7)))) return [];
+    previous = row.id;
+    if (row.id <= after) continue;
+    const ended = row.activity === "ended";
+    changes.push({ id: row.id, record: { type: "world_delta", scope: "condor_target", t: row.t,
+      upserts: ended ? [] : [{ kind: "condor_target", objectId: row.objectId, targetPlayerId: row.playerId,
+        pos: row.pos, activity: row.activity, source: "photon-observed-condor" }], removed: ended ? [row.objectId] : [] } });
+  }
+  return changes;
+}
+
+function readGroundedFrogs(projection, manifest) {
+  const { frogs, lastPacketSeconds } = projection;
+  if (manifest?.gameBuildId !== "26542162" || !inRange(lastPacketSeconds, 1e9)
+      || lastPacketSeconds < 0 || !Array.isArray(frogs) || frogs.length > 128) return null;
+  const t = lastPacketSeconds * 1000;
+  const objects = [], seen = new Set();
+  for (const frog of frogs) {
+    if (!/^frog:[1-9][0-9]{0,9}$/.test(frog?.objectId) || seen.has(frog.objectId)
+        || !inRange(frog.positionTime, 1e12) || frog.positionTime < 0 || frog.positionTime > t + .01
+        || !Array.isArray(frog.pos) || frog.pos.length !== 3 || !frog.pos.every(n => inRange(n, 1e7))
+        || !Array.isArray(frog.rotation) || frog.rotation.length !== 4 || !frog.rotation.every(n => inRange(n, 1.001))
+        || Math.abs(Math.hypot(...frog.rotation) - 1) > .005) return null;
+    seen.add(frog.objectId);
+    if (t - frog.positionTime <= 2000) objects.push({ objectId: frog.objectId, kind: "frog", source: "photon-observed-frog",
+      activity: "grounded", pos: frog.pos, rot: frog.rotation, positionTime: frog.positionTime });
+  }
+  return { type: "world_snapshot", scope: "frog", t, complete: true, objects };
+}
+
 function readMotion(groups, after, last) {
   if (!Array.isArray(groups) || groups.length > 4096) throw new Error("Invalid motion groups");
   const samples = [], seen = new Set(), counts = new Map();
@@ -50,6 +90,8 @@ export class PacketWatchClient {
     this.movements = new Map();
     this.airportActive = false;
     this.worldFingerprint = null;
+    this.condorCursor = 0;
+    this.frogFingerprint = null;
   }
   movementAt(playerId, seconds, activeSegment) {
     const history = this.movements.get(playerId), t = seconds * 1000;
@@ -147,6 +189,9 @@ export class PacketWatchClient {
       this.epoch !== epoch || this.manifestKey !== manifestKey || lastSequence < this.seq ||
       this.seq > 0 && records.length > 0 && records[0].sequence > this.seq + 1);
     if (rebuild) this.movements.clear();
+    const actions = readCondorActions(projection, manifest, rebuild ? 0 : this.condorCursor);
+    const frogRecord = readGroundedFrogs(projection, manifest);
+    const frogFingerprint = frogRecord && JSON.stringify(frogRecord.objects);
     if (manifest?.gameBuildId === "26542162" && Array.isArray(projection.movements) && projection.movements.length <= 1024) {
       const participants = new Set(manifest.participants?.map(p => p.playerId));
       for (const row of projection.movements) {
@@ -172,10 +217,14 @@ export class PacketWatchClient {
         snapshot: { records: manifest ? [
           ...appearances.map(record => ({ record })),
           ...records.map(entry => ({ seq: entry.sequence, record: entry.record })),
+          ...actions.map(({ record }) => ({ record })),
+          ...(frogRecord ? [{ record: frogRecord }] : []),
         ] : [] } });
     } else if (manifest) {
       for (const entry of records) if (entry.sequence > this.seq)
         this.onRecord({ epoch, seq: entry.sequence, record: entry.record });
+      for (const { record } of actions) this.onWorld({ epoch, record });
+      if (frogRecord && frogFingerprint !== this.frogFingerprint) this.onWorld({ epoch, record: frogRecord });
     }
     if (rebuild || samples.length || delta && records.length)
       this.onMotion({ reset: rebuild, samples: manifest ? samples : [] });
@@ -186,10 +235,12 @@ export class PacketWatchClient {
         .map(item => ({ ...item, active: true }));
       const fingerprint = JSON.stringify(objects);
       if (rebuild || fingerprint !== this.worldFingerprint) this.onWorld({ epoch, record: {
-        type: "world_snapshot", t: projection.lastPacketSeconds * 1000, complete: true, objects,
+        type: "world_snapshot", scope: "zombie", t: projection.lastPacketSeconds * 1000, complete: true, objects,
       } });
       this.worldFingerprint = fingerprint;
     } else this.worldFingerprint = null;
+    this.condorCursor = actions.at(-1)?.id ?? (rebuild ? 0 : this.condorCursor);
+    this.frogFingerprint = frogFingerprint;
     if (airport) {
       const participants = new Set(airportParticipants.map(player => player.playerId));
       this.onAirport({ epoch, gameBuildId: projection.gameBuildId, reset: rebuild || !this.airportActive,

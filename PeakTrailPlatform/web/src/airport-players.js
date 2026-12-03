@@ -66,7 +66,7 @@ export function projectAirportPlan(pos, width, height) {
 }
 
 export function createAirportPlayers(root, { now = () => performance.now(), renderPortrait = renderHeadPreview } = {}) {
-  let players = new Map(), labels = new Map(), pack = null, latest = 0, receivedAt = 0, playhead = 0;
+  let players = new Map(), labels = new Map(), pack = null, latest = 0, receivedAt = 0, playhead = 0, focusId = null;
   const document = root.ownerDocument;
   function syncLabels() {
     for (const [id, label] of labels) if (!players.has(id)) { label.element.remove(); labels.delete(id); }
@@ -96,28 +96,50 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
     }
   }
   return {
+    get followTargetId() { return focusId; },
+    followablePlayers() { return [...players.values()].filter(player => player.samples.length > 0); },
+    focus(id) { focusId = players.get(id)?.samples.length ? id : null; },
     update(update) {
       players = mergeAirportPlayers(players, update);
+      if (!players.get(focusId)?.samples.length) focusId = null;
       const edge = Math.max(0, ...[...players.values()].map(player => player.samples.at(-1)?.t || 0));
       if (update.reset || edge > latest) { latest = edge; receivedAt = now(); }
       if (update.reset) playhead = Math.max(0, latest - .3);
       syncLabels();
     },
     setAssetPack(value) { if (pack !== value) { pack = value; syncLabels(); } },
-    render(viewer, visible, ended = false, fallback = false) {
+    render(viewer, visible, ended = false, fallback = false, plan = null) {
       root.hidden = !visible;
-      if (!visible) return;
+      if (!visible) {
+        focusId = null;
+        if (plan?.style.translate) plan.style.translate = "";
+        return;
+      }
       const time = ended ? latest : Math.min(latest, Math.max(playhead, latest - .3 + (now() - receivedAt) / 1000));
       playhead = time;
       const width = root.clientWidth, height = root.clientHeight;
+      const focusPlayer = players.get(focusId);
+      const focus = focusPlayer && airportPositionAt(focusPlayer, time);
+      const planFocus = focus && fallback && projectAirportPlan(focus, width, height);
+      const panX = planFocus ? width / 2 - planFocus.x : 0, panY = planFocus ? height / 2 - planFocus.y : 0;
+      const translation = planFocus ? `${panX}px ${panY}px` : "";
+      if (plan && plan.style.translate !== translation) plan.style.translate = translation;
+      if (focus && !fallback && viewer?.camera && viewer.controls?.target) {
+        const { camera, controls } = viewer;
+        camera.position.x += focus[0] - controls.target.x;
+        camera.position.y += focus[1] - controls.target.y;
+        camera.position.z += focus[2] - controls.target.z;
+        controls.target.fromArray(focus);
+        camera.updateMatrixWorld();
+      }
       for (const [id, label] of labels) {
         const pos = airportPositionAt(players.get(id), time);
         const point = pos && (fallback ? projectAirportPlan(pos, width, height)
           : viewer?.camera && projectAirportPosition(pos, viewer.camera, width, height));
         label.element.hidden = !point;
-        if (point) label.element.style.transform = `translate(${point.x}px, ${point.y}px)`;
+        if (point) label.element.style.transform = `translate(${point.x + panX}px, ${point.y + panY}px)`;
       }
     },
-    clear() { players.clear(); labels.clear(); root.replaceChildren(); root.hidden = true; pack = null; latest = 0; playhead = 0; },
+    clear() { players.clear(); labels.clear(); root.replaceChildren(); root.hidden = true; pack = null; latest = 0; playhead = 0; focusId = null; },
   };
 }

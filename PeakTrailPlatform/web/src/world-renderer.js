@@ -4,7 +4,8 @@ import { worldObjectsAtTime, worldObjectVisible, worldObjectInBounds, worldWarni
 import { createReplayFogMaterial } from './fog-material.js';
 import { getSourceEffectMaterial } from './source-materials.js';
 import { normalizeMapFog, mapFogStateAtTime } from './map-fog.js';
-import { MAP_LOOT_ZOMBIE_ICON_URL } from './map-loot-style.js';
+import { MAP_LOOT_ZOMBIE_ICON_URL, MAP_LOOT_FROG_ICON_URL } from './map-loot-style.js';
+import { frogRangeSegments } from './frog-range.js';
 import { tr } from './i18n.js';
 
 const LABELS = { item: '掉落物', placed_object: '放置物', mine: '孢子地雷', zombie: '蘑菇僵尸', zombie_spawn: '僵尸生成点', sleep_fog: '昏睡雾', spore_cloud: '孢子云', fog_safe_zone: '灯光保护区' };
@@ -38,6 +39,7 @@ export class WorldRenderer {
     this.alerts = [];
     this.mapFog = null;
     this.fogState = { mode: 'unavailable', count: 0, note: '' };
+    this.condorTargets = new Map();
   }
 
   setMapFog(mapPack) {
@@ -56,12 +58,14 @@ export class WorldRenderer {
       // Templates own shared model geometries/materials; clones do not dispose them.
       for (const promise of this.templates.values()) void promise.then((template) => { if (template) disposeTree(template); });
       this.templates.clear();
+      this.condorTargets.clear();
       disposeTree(this.effectRoot); this.effectsKey = '';
     }
     this.trace = trace; this.pack = pack; this.origin.copy(origin);
   }
 
   resolveAsset(object) {
+    if (object.kind === 'frog') return { name: tr('青蛙', 'Frog'), modelUrl: null, iconUrl: MAP_LOOT_FROG_ICON_URL };
     const canonical = (name) => String(name || '').replace(/\(Clone\)$/i, '').trim().toLowerCase();
     const exact = (this.pack?.catalog.worldObjects || []).find((entry) => canonical(entry.prefabName) === canonical(object.prefabName));
     const kindFallback = ['zombie', 'zombie_spawn'].includes(object.kind)
@@ -170,6 +174,13 @@ export class WorldRenderer {
         }
       };
       group.add(volume); entry.fogMaterial = material;
+    } else if (object.kind === 'frog') {
+      // The scene root reflects Unity Z after the local cone is rotated by
+      // the observed quaternion. Lengths in this mesh are native metres.
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(frogRangeSegments(true), 3));
+      const material = new THREE.LineBasicMaterial({ color: 0xff886b, depthWrite: false });
+      group.add(new THREE.LineSegments(geometry, material));
     } else if (object.kind === 'fog_safe_zone') {
       const safe = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.MeshBasicMaterial({ color: 0x9bdeb8, wireframe: true, transparent: true, opacity: 0.18, depthWrite: false }));
       group.add(safe);
@@ -195,12 +206,24 @@ export class WorldRenderer {
     const recordedObjects = worldObjectsAtTime(this.trace?.worldTimeline, time);
     const fogState = mapFogStateAtTime(this.mapFog, this.trace?.worldTimeline, time, segment);
     const objects = [...recordedObjects, ...fogState.objects];
+    this.condorTargets.clear();
     const visibleFog = objects.filter((object) => object.kind === 'sleep_fog'
       && worldObjectVisible(object) && worldObjectInBounds(object, bounds));
     this.fogState = { ...fogState, count: this.enabled ? visibleFog.length : 0 };
     const safeZones = objects.filter((object) => object.kind === 'fog_safe_zone' && worldObjectVisible(object) && object.radius > 0);
     this.objects = objects;
     for (const object of objects) {
+      if (object.kind === 'condor_target') {
+        // The action identifies a scout, not the bird's coordinates. Attach
+        // its cue to the live portrait, including when several heads overlap.
+        const id = object.targetPlayerId;
+        const target = players.find(player => player.playerId === id);
+        if (this.enabled && (segment === 3 || segment === null) && target && worldObjectVisible(object)
+          && worldObjectInBounds(target, bounds) && this.condorTargets.get(id) !== 'carrying') {
+          this.condorTargets.set(id, object.activity);
+        }
+        continue;
+      }
       if (!worldObjectVisible(object) || !worldObjectInBounds(object, bounds)) continue;
       alive.add(object.objectId);
       const entry = this.entries.get(object.objectId) || this.createEntry(object);
@@ -225,9 +248,11 @@ export class WorldRenderer {
         nearbySafeZones.forEach((safe, i) => uniforms.safeZones.value[i].set(...safe.pos, safe.radius));
       } else if (object.kind === 'fog_safe_zone') {
         entry.group.scale.setScalar(object.radius ?? 0);
+      } else if (object.kind === 'frog') {
+        entry.group.scale.setScalar(1);
       } else entry.group.scale.fromArray(object.scale);
       const distance = entry.warning ? ` · ${Math.round(entry.warning.distance)}m` : '';
-      const name = ['item', 'placed_object'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
+      const name = ['item', 'placed_object', 'frog'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
       const zombieState = observedZombie ? {
         sleeping: tr('未激活', 'Sleeping'), active: tr('已激活', 'Active'),
         dead: tr('已死亡', 'Dead'), unknown: tr('状态待同步', 'State pending'),
@@ -239,6 +264,7 @@ export class WorldRenderer {
       entry.label.dataset.state = observedZombie ? object.state || 'unknown' : '';
       entry.label.dataset.kind = object.kind;
       entry.label.title = `${object.prefabName} · ${object.activity} · ${object.source}${entry.asset.modelUrl ? '' : ' · 图标/范围示意'}`;
+      if (object.kind === 'frog') entry.label.title = tr('落地青蛙 · 实线为朝向锁敌区', 'Grounded frog · solid outline shows its targeting cone');
       if (object.authority === 'map-baseline') entry.label.title = '';
     }
     for (const [id, entry] of this.entries) {
@@ -278,7 +304,7 @@ export class WorldRenderer {
     const point = new THREE.Vector3();
     let count = 0;
     // Prewarned enemies are always prioritized over ordinary item labels.
-    const priority = entry => entry.object.source === 'photon-observed-zombie' ? 2 : Number(Boolean(entry.warning));
+    const priority = entry => ['photon-observed-zombie', 'photon-observed-frog'].includes(entry.object.source) ? 2 : Number(Boolean(entry.warning));
     const sorted = [...this.entries.values()].sort((a, b) => priority(b) - priority(a));
     for (const entry of sorted) {
       entry.label.hidden = true;

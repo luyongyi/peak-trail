@@ -1165,8 +1165,13 @@ export class TrailScene {
     }
 
     if (this.isPacketNavigation) {
-      for (const { label, size, left, top } of layoutNavigationPortraits(entries, { width, height })) {
+      for (const { id, label, size, left, top } of layoutNavigationPortraits(entries, { width, height })) {
         label.element.hidden = false;
+        const condor = this.worldRenderer?.condorTargets?.get(id);
+        const alert = condor === "swooping" ? tr("秃鹰俯冲", "Condor diving")
+          : condor === "carrying" ? tr("秃鹰抓起", "Carried by condor") : null;
+        if (alert && label.element.dataset.condorAlert !== alert) label.element.dataset.condorAlert = alert;
+        if (!alert && label.element.dataset.condorAlert !== undefined) delete label.element.dataset.condorAlert;
         label.element.style.setProperty("--portrait-size", `${size}px`);
         label.element.style.transform = `translate(${left}px, ${top}px)`;
       }
@@ -1908,7 +1913,7 @@ export class TrailScene {
     // The verified map sidecar identifies original fog surfaces even when a
     // captured world is empty or its live fog has moved. Never leave a fixed
     // initial surface behind the real replay, or guess association by proximity.
-    const fogReplacements = this.trace?.worldTimeline?.captured
+    const fogReplacements = (this.trace?.worldTimeline?.fogCaptured ?? this.trace?.worldTimeline?.captured)
       ? this.worldRenderer.mapFog?.volumes || [] : this.worldRenderer.objects;
     updateMapFogSurfaceVisibility(this.terrainRoot, this.worldRenderer.enabled ? fogReplacements : []);
   }

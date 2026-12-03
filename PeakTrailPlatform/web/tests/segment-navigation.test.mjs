@@ -56,6 +56,37 @@ function fixture(branch = "swamp-temple") {
   return { api, state, elements, selected };
 }
 
+test("navigation arrows wrap in both directions, pin the observed teammate at the playhead, and never change stage", () => {
+  const trace = { participants: [{ id: "a", nickname: "Scout" }, { id: "b", nickname: "Scout" },
+    { id: "gone" }, { id: "c", nickname: "Third" }, { id: "observer", isCollector: true }] };
+  const state = { watch: { active: true, trace, kind: "packet", status: "ended" }, trace };
+  const current = new Set(["a", "b", "c", "observer"]);
+  const viewer = { trace, followTargetId: null, canFollowPlayer(id) { return current.has(id); },
+    lockFollowTarget(id) { this.followTargetId = id; } };
+  const nodes = new Map();
+  const $ = id => { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); };
+  const airportPlayers = { followTargetId: null, followablePlayers: () => [trace.participants[0]], focus(id) { this.followTargetId = id; } };
+  const ports = { state, viewer, $, airportPlayers, tr: i18n.tr, elements: { segmentName: { textContent: "雾沼" } } };
+  const methods = ["adjacentPlayer", "roomPlayerSelection", "syncRoomPlayerNavigator", "stepRoomPlayer"];
+  const api = new Function(...Object.keys(ports), `${methods.map(appFunction).join("\n")}\nreturn { ${methods} };`)(...Object.values(ports));
+  api.syncRoomPlayerNavigator();
+  assert.equal($("watchPlayerName").textContent, "选择队员");
+  api.stepRoomPlayer(-1); assert.equal(viewer.followTargetId, "c");
+  api.stepRoomPlayer(1); assert.equal(viewer.followTargetId, "a");
+  api.stepRoomPlayer(1); assert.equal(viewer.followTargetId, "b", "duplicate names keep independent identities");
+  assert.equal($("watchPlayerOrdinal").textContent, "雾沼 · 2/3");
+  current.delete("b"); current.delete("c"); api.stepRoomPlayer(-1);
+  assert.equal(viewer.followTargetId, "a");
+  assert.equal($("watchPreviousTeammate").disabled, true);
+  current.delete("a"); api.syncRoomPlayerNavigator();
+  assert.equal($("watchPlayerName").textContent, "等待队员位置");
+  assert.equal($("watchNextTeammate").disabled, true);
+  state.watch.trace = null; state.watch.airport = state.watch.airportModelAvailable = true;
+  state.watch.status = "waiting"; api.stepRoomPlayer(1);
+  assert.equal(airportPlayers.followTargetId, "a"); assert.equal($("watchPlayerOrdinal").textContent, "机场 · 1/1");
+  state.watch.active = false; api.syncRoomPlayerNavigator(); assert.equal($("watchPlayerNavigator").hidden, true);
+});
+
 test("both verified branch finales identify their shared summit without creating a new layer", () => {
   for (const [branch, expected] of [["swamp-temple", "城塞 · 含顶峰"], ["volcano-kiln", "熔炉 · 含顶峰"]]) {
     for (const build of ["25306743", "25739797", "26134529"]) {

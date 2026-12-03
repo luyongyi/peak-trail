@@ -144,6 +144,24 @@ export function createMapLootLoader({ fetchImpl = globalThis.fetch, baseUrl = ne
       }
       raw = mapRaw;
     }
-    return normalizeMapLoot(raw, mapPack);
+    const survey = normalizeMapLoot(raw, mapPack);
+    if (survey && build === "26542162") {
+      // The native item survey already includes the Frog spawners. Promote
+      // these same coordinates into the default animal layer exactly once.
+      const gloom = mapPack.layers?.find(layer => layer.segment === 3 && String(layer.biome).toLowerCase() === "swamp");
+      const sites = survey.markers.filter(marker => gloom && hashPattern.test(gloom.geometrySha256 || "")
+        && marker.layerId === gloom.id && marker.type === "item-spawn-frog"
+        && marker.source?.component === "SingleItemSpawner" && marker.source.prefabName === "Frog"
+        && marker.source.sourceKind === "serialized-scene-component" && marker.source.sceneSha256 === survey.sourceSceneSha256
+        && marker.source.geometrySha256 === gloom.geometrySha256);
+      if (sites.length) {
+        const frog = { id: "animal-gloom-frog", category: "animal", name: "青蛙生成点", nameEn: "Frog spawn site", color: "#a7d77b" };
+        for (const site of sites) Object.assign(site, { category: frog.category, type: frog.id, name: frog.name });
+        if (!survey.markers.some(marker => marker.type === "item-spawn-frog"))
+          survey.types = survey.types.filter(type => type.id !== "item-spawn-frog");
+        survey.types.push(frog);
+      }
+    }
+    return survey;
   };
 }

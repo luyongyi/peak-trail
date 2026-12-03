@@ -465,7 +465,7 @@ function selectedSegmentStatus() {
 function renderSegmentNavigation() {
   const options = state.segmentOptions;
   const chapters = options.filter((option) => !option.isVoid);
-  elements.segmentNavigator.hidden = options.length === 0;
+  elements.segmentNavigator.hidden = options.length === 0 || Boolean(state.watch?.active && state.watch.kind === "packet");
   elements.inspectorStageTools.hidden = options.length === 0;
   if (!options.length) return;
 
@@ -1574,6 +1574,7 @@ function stopWatch() {
   watch.playout = null;
   watch.timer = null;
   watch.active = false;
+  $("watchPlayerNavigator").hidden = true;
   airportPlayers.clear();
   $("airportPlan").hidden = true;
   viewer?.setAirportVisible?.(false);
@@ -1605,6 +1606,7 @@ function updateWatchStatus() {
   const packetWaiting = empty && watch.kind === "packet" && watch.connection === "waiting" && watch.status !== "ended";
   const joined = packetWaiting && watch.captureStatus === "recording";
   const airport = empty && packet && watch.airport;
+  syncRoomPlayerNavigator();
   const terminal = viewer?.setAirportVisible?.(Boolean(airport && watch.airportModelAvailable));
   const airportPlan = Boolean(airport && watch.airportModelAvailable && (terminal !== "ready" || viewer?.renderFailure || viewer?.contextLost));
   $("airportPlan").hidden = !airportPlan;
@@ -1621,6 +1623,7 @@ function updateWatchStatus() {
   $("watchEndedJoin").textContent = tr("重新进房", "Enter another room");
   elements.appShell?.classList.toggle("watch-empty", empty);
   $("watchCamera").hidden = empty;
+  if (!packet) $("watchNextPlayer").disabled = empty;
   $("watchTimebar").hidden = empty;
   $("watchMenuLayers").hidden = empty;
   $("watchReplay").disabled = empty;
@@ -1930,7 +1933,10 @@ async function startWatch(id, { replaceUrl = true, watchCode = null, capture = f
       }
     },
     onAirport: data => {
-      if (watch.active && state.watch.client === client) airportPlayers.update(data);
+      if (watch.active && state.watch.client === client) {
+        airportPlayers.update(data);
+        syncRoomPlayerNavigator();
+      }
     },
     onWorld: data => {
       if (watch.active && state.watch.client === client && watch.trace && watch.epoch === data.epoch
@@ -2352,6 +2358,7 @@ function updatePlayers() {
 function updatePlayerTelemetry() {
   updateWorldTelemetry();
   syncPlayerHud();
+  syncRoomPlayerNavigator();
   const trace = state.trace;
   for (const row of elements.playerList.querySelectorAll(".player-row")) {
     const playerState = tracePlayerStateAtTime(state.trace, row.dataset.playerId, state.currentTime);
@@ -2607,7 +2614,7 @@ function playbackLoop(timestamp) {
   const airportVisible = Boolean(watch.active && watch.airport && watch.airportModelAvailable && !watch.trace);
   const airportFallback = viewer?.airportStatus !== "ready" || Boolean(viewer?.renderFailure || viewer?.contextLost);
   if (airportVisible && $("airportPlan").hidden === airportFallback) updateWatchStatus();
-  airportPlayers.render(viewer, airportVisible, watch.status === "ended", airportFallback);
+  airportPlayers.render(viewer, airportVisible, watch.status === "ended", airportFallback, $("airportPlan"));
   if (state.playing && state.trace) {
     const delta = Math.min(0.25, (timestamp - state.lastPlaybackFrame) / 1000);
     const next = state.currentTime + delta * state.speed;
@@ -3033,10 +3040,65 @@ elements.playerList.addEventListener("click", (event) => {
 });
 
 // ===== 跟随相机：HUD + 快捷键 =====
+function roomPlayerSelection() {
+  const watch = state.watch;
+  if (!watch?.active || watch.kind !== "packet") return null;
+  if (!watch.trace) {
+    if (!watch.airport || !watch.airportModelAvailable || watch.status === "ended") return null;
+    return { players: airportPlayers.followablePlayers(), target: airportPlayers.followTargetId, airport: true };
+  }
+  if (watch.initializing || watch.trace !== state.trace || viewer?.trace !== watch.trace) return null;
+  const players = watch.trace.participants.filter(player => !player.isCollector && !player.isSpectator && viewer.canFollowPlayer(player.id));
+  return { players, target: viewer.followTargetId, airport: false };
+}
+
+function adjacentPlayer(selection, direction) {
+  if (!selection?.players.length) return null;
+  const { players, target } = selection;
+  const index = players.findIndex(player => player.id === target);
+  if (index < 0) return direction < 0 ? players.at(-1) : players[0];
+  return players.length === 1 ? null : players[(index + direction + players.length) % players.length];
+}
+
+function syncRoomPlayerNavigator() {
+  const selection = roomPlayerSelection();
+  const nav = $("watchPlayerNavigator");
+  nav.hidden = selection === null;
+  if (!selection) return;
+  const { players, target, airport } = selection;
+  const selected = players.find(player => player.id === target);
+  const stage = airport ? tr("机场", "Airport") : elements.segmentName.textContent;
+  const ordinal = selected ? `${players.indexOf(selected) + 1}/${players.length}` : "";
+  const caption = [stage, ordinal].filter(Boolean).join(" · ");
+  const name = selected ? selected.nickname || selected.id : players.length ? tr("选择队员", "Select player") : tr("等待队员位置", "Waiting for player positions");
+  // One live-region announcement per actual change, including during 31 Hz playback.
+  if ($("watchPlayerOrdinal").textContent !== caption) $("watchPlayerOrdinal").textContent = caption;
+  if ($("watchPlayerName").textContent !== name) $("watchPlayerName").textContent = name;
+  for (const [id, direction, action] of [
+    ["watchPreviousTeammate", -1, tr("上一位队员", "Previous player")],
+    ["watchNextTeammate", 1, tr("下一位队员", "Next player")],
+  ]) {
+    const player = adjacentPlayer(selection, direction), button = $(id);
+    const hint = player ? `${action} · ${player.nickname || player.id}` : action;
+    button.disabled = !player;
+    if (button.title !== hint) { button.title = hint; button.setAttribute("aria-label", hint); }
+  }
+  $("watchNextPlayer").disabled = !adjacentPlayer(selection, 1);
+}
+
+function stepRoomPlayer(direction) {
+  const selection = roomPlayerSelection(), player = adjacentPlayer(selection, direction);
+  if (!player) return;
+  if (selection.airport) airportPlayers.focus(player.id);
+  else viewer.lockFollowTarget(player.id);
+  syncRoomPlayerNavigator();
+}
+
 function syncFollowHud(detail) {
   const active = Boolean(detail?.active ?? (viewer?.followTargetId != null));
   syncPlayerHud();
   syncNavigationSupply();
+  syncRoomPlayerNavigator();
   const auto = active && (detail?.autoRotate ?? viewer?.followAutoRotate ?? false);
   elements.cinematicButton.setAttribute("aria-pressed", String(auto));
   elements.followHud.hidden = !active;
@@ -3100,6 +3162,20 @@ elements.cinematicButton.addEventListener("click", () => {
 
 window.addEventListener("keydown", (event) => {
   if (gateOpen() || event.defaultPrevented || event.target?.closest?.("dialog[open]")) return;
+  if (state.watch?.active && state.watch.kind === "packet" && (event.target === document.body || event.target === elements.sceneCanvas
+    || $("watchPlayerNavigator").contains(event.target)) && (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault();
+    stepRoomPlayer(event.key === "ArrowLeft" ? -1 : 1);
+    return;
+  }
+  if (event.key === "Escape" && state.watch?.active && !state.watch.trace && airportPlayers.followTargetId) {
+    event.preventDefault();
+    airportPlayers.focus(null);
+    if (viewer?.airportStatus === "ready") viewer.fitView();
+    syncRoomPlayerNavigator();
+    return;
+  }
   if (!viewer) return;
   if (event.key === "Escape" && viewer.cinematic) {
     event.preventDefault();
@@ -3258,7 +3334,13 @@ $("watchGoLive").addEventListener("click", () => {
   updateWatchStatus();
 });
 $("watchAllPlayers").addEventListener("click", () => { viewer?.setFollowTarget(null); viewer?.fitView(); watchChrome.closeMenu(true); });
-$("watchNextPlayer").addEventListener("click", () => { viewer?.cycleFollowTarget(); watchChrome.closeMenu(true); });
+$("watchPreviousTeammate").addEventListener("click", () => stepRoomPlayer(-1));
+$("watchNextTeammate").addEventListener("click", () => stepRoomPlayer(1));
+$("watchNextPlayer").addEventListener("click", () => {
+  if (state.watch.kind === "packet") stepRoomPlayer(1);
+  else viewer?.cycleFollowTarget();
+  watchChrome.closeMenu(true);
+});
 $("watchPlayers").addEventListener("click", () => { toggleWatchPlayers(); $("watchClosePlayers").focus(); });
 $("watchClosePlayers").addEventListener("click", () => { toggleWatchPlayers(false); $("watchMenu").querySelector("summary").focus(); });
 $("watchReplay").addEventListener("click", () => { toggleWatchReplay(); $("watchCloseReplay").focus(); });

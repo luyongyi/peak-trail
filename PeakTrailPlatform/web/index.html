@@ -383,6 +383,18 @@
             </button>
           </nav>
 
+          <nav class="segment-navigator" id="watchPlayerNavigator" aria-label="切换跟随队员" hidden>
+            <button class="segment-step-button" id="watchPreviousTeammate" type="button" aria-label="上一位队员">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
+            </button>
+            <div class="segment-current" aria-live="polite" aria-atomic="true">
+              <span id="watchPlayerOrdinal"></span><strong id="watchPlayerName"></strong>
+            </div>
+            <button class="segment-step-button" id="watchNextTeammate" type="button" aria-label="下一位队员">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
+            </button>
+          </nav>
+
           <div class="empty-state" id="emptyState" hidden></div>
 
           <div class="drop-overlay" id="dropOverlay" aria-hidden="true">

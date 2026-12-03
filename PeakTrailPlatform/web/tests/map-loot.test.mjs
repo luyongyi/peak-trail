@@ -29,6 +29,39 @@ test("supply surveys require exact pack, build, source scene, slot and layer own
   }
 });
 
+test("only an authenticated current Gloom frog spawner becomes a default animal tag, with one entry per site", async () => {
+  const map = pack();
+  map.gameBuildId = "26542162";
+  map.layers.push({ id: "gloom", segment: 3, biome: "Swamp", geometrySha256: "e".repeat(64) });
+  const raw = catalog(map);
+  raw.types.push({ id: "item-spawn-frog", name: "青蛙生成点", category: "item" });
+  const frog = { id: "sample-frog", type: "item-spawn-frog", name: "青蛙生成点", category: "item", pos: [7, 520, 1730],
+    segment: 3, layerId: "gloom", placement: "fixed", source: { sourceKind: "serialized-scene-component",
+      component: "SingleItemSpawner", componentPathId: "156", prefabName: "Frog", anchor: "component-world-position",
+      sceneSha256: map.source.sceneSha256, geometrySha256: map.layers.at(-1).geometrySha256 } };
+  raw.maps[0].markers.push(frog);
+  const load = createMapLootLoader({ fetchImpl: async () => new Response(JSON.stringify(raw)) });
+  const data = await load(map);
+  assert.equal(data.markers.length, raw.maps[0].markers.length);
+  const promoted = data.markers.find(marker => marker.id === frog.id);
+  assert.deepEqual(promoted.pos, frog.pos);
+  assert.equal(promoted.category, "animal");
+  assert.equal(data.types.find(type => type.id === promoted.type).name, "青蛙生成点");
+  assert.ok(!data.types.some(type => type.id === "item-spawn-frog"));
+  for (const key of ["prefabName", "geometrySha256", "component"]) {
+    const changed = structuredClone(raw);
+    delete changed.maps[0].markers.at(-1).source[key];
+    const read = createMapLootLoader({ fetchImpl: async () => new Response(JSON.stringify(changed)) });
+    assert.ok(!(await read(map))?.markers.some(marker => marker.type === "animal-gloom-frog"));
+  }
+  const fixturePanel = fixture(async () => data);
+  fixturePanel.context = { enabled: true, stageIndex: 3, mapPack: map };
+  fixturePanel.panel.sync(); await settle();
+  assert.ok(fixturePanel.overlays.at(-1).types.has(promoted.type));
+  assert.match(fixturePanel.elements.mapLootStatus.textContent, /18/);
+  fixturePanel.panel.dispose();
+});
+
 test("malformed or ambiguous markers cannot become visible supplies", () => {
   for (const change of [value => value.pos[1] = Infinity, value => value.pos = [1, 2], value => value.type = "unknown",
     value => value.category = "item", value => value.placement = "guaranteed-random-loot", value => value.segment = -1]) {

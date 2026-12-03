@@ -26,7 +26,7 @@ export function normalizeMapFog(raw, mapPack) {
 export function mapFogStateAtTime(mapFog, timeline, time, segment = null) {
   // A complete recorded empty world is meaningful. A baseline must never fill
   // holes in telemetry, precede a future sample, or double up recorded fog.
-  if (timeline?.captured) return { mode: 'recorded', objects: [], count: 0,
+  if (timeline?.fogCaptured ?? timeline?.captured) return { mode: 'recorded', objects: [], count: 0,
     note: time < timeline.firstTime ? '实录雾尚未采样；不提前展示后续雾区。' : '实录动态雾：按日志的高度与灯光保护区回放。' };
   const objects = (mapFog?.volumes || []).filter((object) => segment === null || object.segment === segment);
   if (!objects.length) return { mode: 'unavailable', objects: [], count: 0, note: '此关无已核实的地图基础雾。' };

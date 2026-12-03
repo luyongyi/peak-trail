@@ -53,6 +53,18 @@ test("every navigation head remains mounted, and only the player behind real ter
   assert.equal(blocked.element.dataset.occluded, "true"); assert.equal(clear.element.dataset.occluded, "false");
 });
 
+test("condor alert follows the attacked portrait when two players overlap and clears on release", () => {
+  const f = fixture(), a = f.add("a", [0, 0, 0]), b = f.add("b", [0, 0, 0]);
+  f.scene.worldRenderer = { condorTargets: new Map([["b", "swooping"]]) };
+  f.scene.updatePlayerLabelPositions();
+  assert.equal(a.element.dataset.condorAlert, undefined);
+  assert.equal(b.element.dataset.condorAlert, "秃鹰俯冲");
+  assert.notEqual(a.element.style.transform, b.element.style.transform);
+  f.scene.worldRenderer.condorTargets.clear();
+  f.scene.updatePlayerLabelPositions();
+  assert.equal(b.element.dataset.condorAlert, undefined);
+});
+
 test("oblique rays use the rendered near plane, not its radius or the restored camera near", () => {
   const surface = wall(5, 100), f = fixture({ roots: [surface] }), label = f.add("p", [6, 0, 0]);
   const point = new THREE.Vector3(6, 0, 0);

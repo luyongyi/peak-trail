@@ -66,7 +66,8 @@ export function trimWatchTrace(trace, seconds = WATCH_WINDOW_SECONDS) {
     if (oldest < cutoff || ordered.length > MAX_TRACK_RECORDS) {
       const boundary = Math.max(cutoff, ordered[Math.max(0, ordered.length - MAX_TRACK_RECORDS + 1)].t);
       const timeline = buildWorldTimeline(ordered);
-      trace.worldRecords = [{ t: boundary, complete: true, objects: worldObjectsAtTime(timeline, boundary), removed: [] },
+      trace.worldRecords = [{ t: boundary, complete: true, fogCaptured: timeline.fogCaptured,
+        objects: worldObjectsAtTime(timeline, boundary), removed: [] },
         ...ordered.filter(record => record.t > boundary)];
     }
   }

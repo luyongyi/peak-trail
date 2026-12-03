@@ -1,0 +1,28 @@
+{
+  "gameBuildId": "26542162",
+  "source": "resources.assets",
+  "assetSha256": "4132cfbb2a2c859708a448b79265002a3b335c81a2a4604be869709c2959afcc",
+  "assemblySha256": "a3643f11dc444d86491270b224c0a0caf9126a10b26731feb97fc85ad1d82038",
+  "gameObjectPathId": 5358,
+  "mobItemPathId": 29927,
+  "iconField": "UIData.icon",
+  "itemId": 172,
+  "texturePathId": 984,
+  "textureObjectSha256": "caea18cb2c7fdfe097a9c8cd23b5067700d60637e4f73a200fd0011511da82c3",
+  "nativeSize": [
+    512,
+    512
+  ],
+  "icon": "gloom-frog.png",
+  "previewSha256": "29b542376f76481bd52c6dcac6ada72678c00a931ddacf414431b2c2fdc42d44",
+  "frogTonguePathId": 30969,
+  "behavior": "FrogTongue.CheckAllCharacters",
+  "fields": {
+    "maxDistance": 18.0,
+    "maxAngle": 14.0,
+    "leapAwayDistance": 10.0,
+    "checkFrequency": 0.75,
+    "globalFrogCooldown": 12.0,
+    "lickCooldown": 12.0
+  }
+}

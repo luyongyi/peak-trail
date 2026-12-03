@@ -427,6 +427,52 @@ test("audited Airport poses reach a separate player channel without inventing a 
   } finally { await f.close(); }
 });
 
+test("observed condor actions pass once per observation, preserve short attacks and never expose private or foreign targets", async t => {
+  const attack = { id: 1, t: 100, objectId: "condor:755", playerId: "p1", activity: "swooping", pos: null };
+  let live = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", positionAuthority: "photon-character-hip",
+    condorActions: [{ ...attack, internal: API_KEY }] };
+  const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
+  t.after(() => f.close());
+  await f.login();
+  const read = async () => (await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json());
+  const snapshots = [], updates = [];
+  const client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`, onSnapshot: s => snapshots.push(s),
+    onWorld: u => updates.push(u.record) });
+  const first = await read();
+  assert.deepEqual(first.live.condorActions, [attack]);
+  client.consume(first);
+  const event = snapshots[0].snapshot.records.at(-1).record;
+  assert.equal(event.scope, "condor_target");
+  assert.equal(event.upserts[0].targetPlayerId, "p1"); assert.equal(event.upserts[0].pos, null);
+  live.condorActions.push({ ...attack, id: 2, t: 110, activity: "carrying" }, { ...attack, id: 3, t: 150, activity: "ended" });
+  client.consume(await read()); client.consume(await read());
+  assert.deepEqual(updates.map(u => [u.t, u.upserts[0]?.activity, u.removed]), [[110, "carrying", []], [150, undefined, ["condor:755"]]]);
+  live.condorActions = [{ ...attack, playerId: "p2" }]; assert.equal((await read()).live.condorActions, undefined);
+  live.condorActions = [attack]; live.gameBuildId = "unknown"; assert.equal((await read()).live.condorActions, undefined);
+});
+
+test("observed frogs require a fresh ground orientation and stale or held frogs clear only the frog layer", async t => {
+  const frog = { objectId: "frog:15", pos: [2, 4, 8], rotation: [0, 0, 0, 1], positionTime: 11500 };
+  let live = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", positionAuthority: "photon-character-hip",
+    frogs: [{ ...frog, privateField: API_KEY }] };
+  const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
+  t.after(() => f.close());
+  await f.login();
+  const read = async () => (await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json());
+  const snapshots = [], updates = [];
+  const client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`, onSnapshot: s => snapshots.push(s),
+    onWorld: u => updates.push(u.record) });
+  const first = await read();
+  assert.deepEqual(first.live.frogs, [frog]); client.consume(first); client.consume(first);
+  assert.deepEqual(updates, []);
+  const initial = snapshots[0].snapshot.records.at(-1).record;
+  assert.equal(initial.scope, "frog");
+  assert.deepEqual(initial.objects[0].rot, frog.rotation);
+  live.lastPacketSeconds = 14; client.consume(await read());
+  assert.equal(updates.length, 1); assert.equal(updates[0].scope, "frog"); assert.deepEqual(updates[0].objects, []);
+  live.frogs = [{ ...frog, rotation: [0, 0, 0, 0] }]; assert.equal((await read()).live.frogs, undefined);
+});
+
 test("observed zombies expose only verified entity state and reach the world snapshot channel", async () => {
   const zombie = { objectId: "z10125", kind: "zombie", prefabName: "MushroomZombie", source: "photon-observed-zombie",
     pos: [84.22, 265.71, 352.87], positionTime: 11500, positionSource: "photon-character-hip",

@@ -5,14 +5,17 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import * as THREE from "../../vendor/three/0.180.0/build/three.module.js";
-import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL } from "../src/map-loot-style.js";
+import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL, MAP_LOOT_FROG_ICON_URL } from "../src/map-loot-style.js";
 import { buildWarningContours } from "../src/map-warning-contours.js";
+import { frogRangeSegments, FROG_LOCK } from "../src/frog-range.js";
 
 const source = (await readFile(new URL("../src/map-loot-overlay.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "")
   .replace(/^export \{.*;\r?\n/gm, "")
   .replace("export class MapLootOverlay", "class MapLootOverlay");
-const MapLootOverlay = new Function("THREE", "lootTypeStyle", "MAP_LOOT_MAX_BEAM_HEIGHT", "MAP_LOOT_ZOMBIE_ICON_URL", "buildWarningContours", `${source}\nreturn MapLootOverlay;`)(THREE, lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL, buildWarningContours);
+const MapLootOverlay = new Function("THREE", "lootTypeStyle", "MAP_LOOT_MAX_BEAM_HEIGHT", "MAP_LOOT_ZOMBIE_ICON_URL",
+  "MAP_LOOT_FROG_ICON_URL", "buildWarningContours", "frogRangeSegments", `${source}\nreturn MapLootOverlay;`)(THREE,
+  lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL, MAP_LOOT_FROG_ICON_URL, buildWarningContours, frogRangeSegments);
 const sceneSource = (await readFile(new URL("../src/scene.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "").replace("export class TrailScene", "class TrailScene");
 const TrailScene = new Function("THREE", "tr", "formatNumber", `${sceneSource}\nreturn TrailScene;`)(THREE, i18n.tr, i18n.formatNumber);
@@ -21,6 +24,39 @@ const marker = (overrides = {}) => ({ id: "crate-1", type: "luggage", category: 
 const matrixAt = (mesh, index = 0) => { const matrix = new THREE.Matrix4(); mesh.getMatrixAt(index, matrix); return matrix; };
 const positionAt = (attribute, index = 0) => [attribute.getX(index), attribute.getY(index), attribute.getZ(index)];
 const close = (actual, expected) => actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 0.0001, `${actual} != ${expected}`));
+
+test("frog sites show the original inventory portrait and a dashed range guide; only an observed facing supports a cone", async () => {
+  const requests = [];
+  const overlay = new MapLootOverlay({ iconLoader(url, ready) {
+    requests.push(url);
+    const image = new THREE.Texture(); ready(image); return image;
+  } });
+  const site = marker({ id: "frog-spawn", category: "animal", type: "animal-gloom-frog", segment: 3 });
+  overlay.setData([site]).setContext({ origin: site.pos, activeSegment: 3 });
+  assert.deepEqual(requests, [MAP_LOOT_FROG_ICON_URL]);
+  assert.equal(overlay.resources.capKinds.getX(0), 4);
+  assert.equal(overlay.resources.cap.material.uniforms.hasFrogIcon.value, true);
+  assert.equal(overlay.resources.cap.material.uniforms.hasZombieIcon.value, false);
+  const source = JSON.parse(await readFile(new URL("../src/map-markers/gloom-frog-source.json", import.meta.url)));
+  const bytes = await readFile(new URL(MAP_LOOT_FROG_ICON_URL));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), source.previewSha256);
+  assert.equal(source.fields.maxDistance, FROG_LOCK.reach);
+  assert.equal(source.fields.maxAngle, FROG_LOCK.halfAngle);
+  assert.equal(source.fields.leapAwayDistance, FROG_LOCK.fleeDistance);
+  const points = overlay.frogRings.geometry.getAttribute("position");
+  for (let i = 0; i < points.count; i++) close([Math.hypot(points.getX(i), points.getZ(i)), points.getY(i)], [18, .16]);
+  const cone = frogRangeSegments(true);
+  for (let i = 0; i < cone.length; i += 3) {
+    const r = Math.hypot(cone[i], cone[i + 1], cone[i + 2]);
+    assert.ok(Math.min(Math.abs(r - 10), Math.abs(r - 18)) < 1e-4);
+    close([Math.acos(cone[i + 2] / r) * 180 / Math.PI], [14]);
+  }
+  overlay.setContext({ activeSegment: 4 });
+  assert.equal(overlay.frogRings.geometry.drawRange.count, 0);
+  overlay.setContext({ activeSegment: 3 });
+  assert.equal(overlay.frogRings.geometry.drawRange.count, points.count);
+  overlay.dispose();
+});
 
 test("anchors follow real Unity coordinates, one Z mirror and height scaling; beams stay finite", () => {
   const overlay = new MapLootOverlay();
@@ -382,7 +418,7 @@ test("all zombie badges share one lazy native texture across filtering and GPU c
   overlay.dispose(); overlay.dispose();
   assert.equal(disposed, 1);
   finish(texture);
-  assert.equal(overlay.zombieTexture, null, "late completion cannot restore disposed texture resources");
+  assert.equal(overlay.icons.size, 0, "late completion cannot restore disposed texture resources");
 });
 
 test("a portrait loading error keeps the symbolic zombie glyph without retries or exceptions", () => {

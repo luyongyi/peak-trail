@@ -9,7 +9,8 @@ import {
 } from "../src/world-timeline.js";
 import { getSourceEffectMaterial } from "../src/source-materials.js";
 import { normalizeMapFog, mapFogStateAtTime } from "../src/map-fog.js";
-import { MAP_LOOT_ZOMBIE_ICON_URL } from "../src/map-loot-style.js";
+import { MAP_LOOT_ZOMBIE_ICON_URL, MAP_LOOT_FROG_ICON_URL } from "../src/map-loot-style.js";
+import { frogRangeSegments } from "../src/frog-range.js";
 import { tr } from "../src/i18n.js";
 
 // Exercise the real renderer and bundled Three CPU scene graph, replacing only browser
@@ -35,9 +36,10 @@ class Element {
 function createHarness(fetchImpl = async () => ({ ok: true, json: async () => modelFixture() })) {
   const WorldRenderer = new Function(
     "THREE", "resolveGameAssetUrl", "resolveItemAsset", "worldObjectsAtTime", "worldObjectVisible", "worldObjectInBounds", "worldWarning", "worldEffectsAtTime", "createReplayFogMaterial", "getSourceEffectMaterial", "normalizeMapFog", "mapFogStateAtTime", "document", "fetch", "MAP_LOOT_ZOMBIE_ICON_URL", "tr",
-    `${worldSource}\nreturn WorldRenderer;`,
+    "MAP_LOOT_FROG_ICON_URL", "frogRangeSegments", `${worldSource}\nreturn WorldRenderer;`,
   )(THREE, resolveGameAssetUrl, resolveItemAsset, worldObjectsAtTime, worldObjectVisible, worldObjectInBounds, worldWarning, worldEffectsAtTime,
-    createReplayFogMaterial, getSourceEffectMaterial, normalizeMapFog, mapFogStateAtTime, { createElement: (tag) => new Element(tag) }, fetchImpl, MAP_LOOT_ZOMBIE_ICON_URL, tr);
+    createReplayFogMaterial, getSourceEffectMaterial, normalizeMapFog, mapFogStateAtTime, { createElement: (tag) => new Element(tag) }, fetchImpl, MAP_LOOT_ZOMBIE_ICON_URL, tr,
+    MAP_LOOT_FROG_ICON_URL, frogRangeSegments);
   const parent = new Element("section"), canvas = new Element("canvas");
   parent.append(canvas); canvas.clientWidth = 800; canvas.clientHeight = 600;
   return { renderer: new WorldRenderer(canvas), parent, canvas };
@@ -95,10 +97,68 @@ test("observed zombies remain visible outside player warning distance with expli
   }
   renderer.dispose();
 });
+test("observed condors mark only their recorded live target, disappear on release, and follow a rewound playhead", () => {
+  const { renderer } = createHarness();
+  const condor = { objectId: "condor:755", kind: "condor_target", targetPlayerId: "p2", source: "photon-observed-condor",
+    activity: "swooping" };
+  const trace = traceFixture([condor], [
+    { type: "world_delta", t: 2, upserts: [{ ...condor, targetPlayerId: "p1", activity: "carrying" }] },
+    { type: "world_delta", t: 4, upserts: [], removed: [condor.objectId] },
+  ]);
+  renderer.setData(trace, null, new THREE.Vector3());
+  const players = [{ playerId: "p1", pos: [0, 0, 0] }, { playerId: "p2", pos: [1, 0, 0] }];
+  renderer.update(1, { players, segment: 3 });
+  assert.deepEqual([...renderer.condorTargets], [["p2", "swooping"]]);
+  assert.equal(renderer.entries.size, 0, "never place a second bird at the scout's coordinates");
+  renderer.update(2, { players, segment: 3 });
+  assert.deepEqual([...renderer.condorTargets], [["p1", "carrying"]]);
+  renderer.update(3, { players: [players[1]], segment: 3 });
+  assert.equal(renderer.condorTargets.size, 0, "no portrait for an absent scout");
+  renderer.update(3, { players, segment: 4 });
+  assert.equal(renderer.condorTargets.size, 0);
+  renderer.update(4, { players, segment: 3 });
+  assert.equal(renderer.condorTargets.size, 0);
+  renderer.update(1, { players, segment: 3 });
+  assert.deepEqual([...renderer.condorTargets], [["p2", "swooping"]]);
+  renderer.dispose();
+  assert.equal(renderer.condorTargets.size, 0);
+});
+
 function nearly(actual, expected, tolerance = 1e-6) {
   assert.equal(actual.length, expected.length);
   actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= tolerance, `${value} != ${expected[i]} at ${i}`));
 }
+
+test("grounded frog uses a solid native targeting cone rotated in Unity space and expires between snapshots", () => {
+  const { renderer } = createHarness();
+  const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 3);
+  const frog = { objectId: "frog:10125", kind: "frog", source: "photon-observed-frog", activity: "grounded",
+    positionTime: 1000, pos: [17, 22, 35], rot: rotation.toArray() };
+  renderer.setData(traceFixture([], [
+    { t: 1.1, type: "world_snapshot", scope: "frog", complete: true, objects: [frog] },
+    { t: 2.9, type: "world_snapshot", scope: "frog", complete: true, objects: [frog] },
+  ]), null, new THREE.Vector3(10, 20, 30));
+  const worldRoot = new THREE.Group();
+  worldRoot.scale.z = -1;
+  worldRoot.add(renderer.root);
+  renderer.update(2, { segment: 3 });
+  const entry = renderer.entries.get(frog.objectId);
+  assert.equal(entry.asset.iconUrl, MAP_LOOT_FROG_ICON_URL);
+  assert.equal(entry.text.textContent, "青蛙");
+  const cone = entry.group.children[0];
+  assert.equal(cone.isLineSegments, true);
+  assert.deepEqual(cone.geometry.getAttribute("position").array, frogRangeSegments(true));
+  const expected = new THREE.Vector3(0, 0, 18).applyQuaternion(rotation).add(new THREE.Vector3(7, 2, 5));
+  expected.z *= -1;
+  nearly(cone.localToWorld(new THREE.Vector3(0, 0, 18)).toArray(), expected.toArray());
+  renderer.update(2.999);
+  assert.equal(renderer.entries.size, 1);
+  renderer.update(3);
+  assert.equal(renderer.entries.size, 0);
+  renderer.update(1.15);
+  assert.equal(renderer.entries.size, 1);
+  renderer.dispose();
+});
 
 test("world models preserve prefab-local XYZ and compose recorded world position, rotation and scale", async () => {
   const { renderer } = createHarness(), pack = assetPack();

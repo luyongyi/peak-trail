@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL } from "./map-loot-style.js";
+import { lootTypeStyle, MAP_LOOT_MAX_BEAM_HEIGHT, MAP_LOOT_ZOMBIE_ICON_URL, MAP_LOOT_FROG_ICON_URL } from "./map-loot-style.js";
 import { buildWarningContours } from "./map-warning-contours.js";
+import { frogRangeSegments } from "./frog-range.js";
 
 export { lootTypeStyle, LOOT_TYPE_STYLES, MAP_LOOT_MAX_BEAM_HEIGHT } from "./map-loot-style.js";
 
@@ -52,11 +53,15 @@ const CAP_FRAGMENT = `
   uniform float opacity;
   uniform sampler2D zombieIcon;
   uniform bool hasZombieIcon;
+  uniform sampler2D frogIcon;
+  uniform bool hasFrogIcon;
   varying vec3 vTint;
   varying float vKind;
   void main() {
-    if (vKind > 2.5 && hasZombieIcon) {
-      vec4 portrait = texture2D(zombieIcon, vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y));
+    bool frog = vKind > 3.5;
+    if ((frog && hasFrogIcon) || (!frog && vKind > 2.5 && hasZombieIcon)) {
+      vec2 uv = vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y);
+      vec4 portrait = frog ? texture2D(frogIcon, uv) : texture2D(zombieIcon, uv);
       if (portrait.a < 0.02) discard;
       gl_FragColor = vec4(portrait.rgb, portrait.a * opacity);
       #include <colorspace_fragment>
@@ -64,8 +69,8 @@ const CAP_FRAGMENT = `
     }
     vec2 p = gl_PointCoord * 2.0 - 1.0;
     float isChest = step(0.5, vKind) * (1.0 - step(1.5, vKind));
-    float isAnimal = step(1.5, vKind) * (1.0 - step(2.5, vKind));
-    float isZombie = step(2.5, vKind);
+    float isAnimal = frog ? 1.0 : step(1.5, vKind) * (1.0 - step(2.5, vKind));
+    float isZombie = step(2.5, vKind) * (1.0 - step(3.5, vKind));
     float edge = mix(length(p), abs(p.x) + abs(p.y), isChest);
     float alpha = (1.0 - smoothstep(0.86, 1.0, edge)) * opacity;
     if (alpha < 0.005) discard;
@@ -165,8 +170,8 @@ function sameTypes(left, right) {
  * use needs no DOM/network and can inject the loader when testing its lifecycle.
  */
 export class MapLootOverlay {
-  constructor({ zombieIconLoader = typeof document === "undefined" ? null :
-    (url, ready, failed) => new THREE.TextureLoader().load(url, ready, undefined, failed) } = {}) {
+  constructor({ zombieIconLoader, iconLoader = zombieIconLoader ?? (typeof document === "undefined" ? null :
+    (url, ready, failed) => new THREE.TextureLoader().load(url, ready, undefined, failed)) } = {}) {
     this.root = new THREE.Group();
     this.root.name = "map-loot-markers";
     this.root.visible = false;
@@ -181,10 +186,9 @@ export class MapLootOverlay {
     this.selectedId = null;
     this.selectionResources = null;
     this.warningResources = null;
-    this.zombieIconLoader = zombieIconLoader;
-    this.zombieIconRequested = false;
-    this.zombieIconReady = false;
-    this.zombieTexture = null;
+    this.frogRings = null;
+    this.iconLoader = iconLoader;
+    this.icons = new Map();
     this.disposed = false;
   }
 
@@ -299,6 +303,7 @@ export class MapLootOverlay {
         this.warningResources.ring.geometry.setDrawRange(0, 0);
         this.warningResources.groups = [];
       }
+      if (this.frogRings) this.frogRings.geometry.setDrawRange(0, 0);
       return this;
     }
     this.ensureCapacity(visible.length);
@@ -313,13 +318,13 @@ export class MapLootOverlay {
       matrix.compose(center, rotation, scale);
       resources.beam.setMatrixAt(index, matrix);
       resources.tint.setXYZ(index, color.r, color.g, color.b);
-      scale.setScalar(style.kind === "animal" || style.kind === "zombie" ? 1.1 : style.kind === "chest" ? 1 : 0.7);
+      scale.setScalar(marker.category === "animal" ? 1.1 : style.kind === "chest" ? 1 : 0.7);
       matrix.compose(center, rotation, scale);
       resources.ring.setMatrixAt(index, matrix);
       resources.ring.setColorAt(index, color);
       resources.capPositions.setXYZ(index, center.x, center.y + height, center.z);
       resources.capColors.setXYZ(index, color.r, color.g, color.b);
-      resources.capKinds.setX(index, style.kind === "zombie" ? 3 : style.kind === "animal" ? 2 : style.kind === "chest" ? 1 : 0);
+      resources.capKinds.setX(index, style.kind === "frog" ? 4 : style.kind === "zombie" ? 3 : style.kind === "animal" ? 2 : style.kind === "chest" ? 1 : 0);
     });
     resources.beam.count = resources.beamXray.count = resources.ring.count = resources.ringXray.count = visible.length;
     resources.beam.instanceMatrix.needsUpdate = resources.ring.instanceMatrix.needsUpdate = true;
@@ -329,28 +334,69 @@ export class MapLootOverlay {
     resources.cap.geometry.setDrawRange(0, visible.length);
     resources.cap.geometry.computeBoundingSphere();
     this.refreshWarnings();
-    if (visible.some(marker => marker.type === "animal-mushroom-zombie")) this.requestZombieIcon();
+    if (visible.some(marker => marker.type === "animal-mushroom-zombie")) this.requestIcon("zombie", MAP_LOOT_ZOMBIE_ICON_URL, "hasZombieIcon");
+    const frogs = visible.filter(marker => marker.type === "animal-gloom-frog");
+    this.refreshFrogRings(frogs);
+    if (frogs.length) this.requestIcon("frog", MAP_LOOT_FROG_ICON_URL, "hasFrogIcon");
     return this.refreshSelection();
   }
 
-  requestZombieIcon() {
-    if (this.zombieIconRequested || !this.zombieIconLoader) return;
-    this.zombieIconRequested = true;
+  requestIcon(kind, url, readyUniform) {
+    if (!this.iconLoader || this.icons.has(kind)) return;
+    const entry = { texture: null, ready: false };
+    this.icons.set(kind, entry);
     const ready = texture => {
       if (this.disposed) return;
-      this.zombieTexture = texture;
+      entry.texture = texture;
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.needsUpdate = true;
-      this.zombieIconReady = true;
+      entry.ready = true;
       for (const material of this.resources?.capMaterials || []) {
-        material.uniforms.zombieIcon.value = texture;
-        material.uniforms.hasZombieIcon.value = true;
+        material.uniforms[kind + "Icon"].value = texture;
+        material.uniforms[readyUniform].value = true;
       }
     };
     try {
-      this.zombieTexture = this.zombieIconLoader(MAP_LOOT_ZOMBIE_ICON_URL, ready, () => {});
-      if (this.zombieTexture) this.zombieTexture.colorSpace = THREE.SRGBColorSpace;
+      entry.texture = this.iconLoader(url, ready, () => {}) ?? entry.texture;
+      if (entry.texture) entry.texture.colorSpace = THREE.SRGBColorSpace;
     } catch { /* Retain the explicit symbolic fallback when a portrait cannot load. */ }
+  }
+
+  refreshFrogRings(frogs) {
+    if (!frogs.length) {
+      this.frogRings?.geometry.setDrawRange(0, 0);
+      return;
+    }
+    if (!this.frogRings) {
+      const geometry = new THREE.BufferGeometry();
+      const material = new THREE.LineBasicMaterial({ color: "#b3d98c", transparent: true, opacity: .76, depthWrite: false });
+      this.frogRings = new THREE.LineSegments(geometry, material);
+      this.frogRings.name = "frog-spawn-reach-guides";
+      this.frogRings.renderOrder = 30;
+      this.root.add(this.frogRings);
+    }
+    const outline = frogRangeSegments(false);
+    const values = new Float32Array(frogs.length * outline.length);
+    const { origin, heightScale } = this.context;
+    let offset = 0;
+    for (const { pos } of frogs) {
+      for (let i = 0; i < outline.length; i += 3) {
+        values[offset++] = pos[0] - origin[0] + outline[i];
+        values[offset++] = (pos[1] - origin[1]) * heightScale + .16;
+        values[offset++] = pos[2] - origin[2] + outline[i + 2];
+      }
+    }
+    const geometry = this.frogRings.geometry;
+    const attr = geometry.getAttribute("position");
+    if (!attr || attr.array.length < values.length) {
+      geometry.dispose();
+      geometry.setAttribute("position", new THREE.BufferAttribute(values, 3));
+    } else {
+      attr.array.set(values);
+      attr.needsUpdate = true;
+    }
+    geometry.setDrawRange(0, values.length / 3);
+    geometry.computeBoundingSphere();
   }
 
   refreshWarnings() {
@@ -458,7 +504,8 @@ export class MapLootOverlay {
     const capMaterials = [0.98, 0.48].map((opacity, index) => new THREE.ShaderMaterial({
       vertexShader: CAP_VERTEX, fragmentShader: CAP_FRAGMENT,
       uniforms: { opacity: { value: opacity }, pixelRatio: { value: this.pixelRatio },
-        zombieIcon: { value: this.zombieTexture }, hasZombieIcon: { value: this.zombieIconReady } },
+        zombieIcon: { value: this.icons.get("zombie")?.texture ?? null }, hasZombieIcon: { value: this.icons.get("zombie")?.ready ?? false },
+        frogIcon: { value: this.icons.get("frog")?.texture ?? null }, hasFrogIcon: { value: this.icons.get("frog")?.ready ?? false } },
       transparent: true, depthTest: true, depthFunc: index ? THREE.GreaterDepth : THREE.LessEqualDepth,
       depthWrite: false, toneMapped: false,
     }));
@@ -514,7 +561,7 @@ export class MapLootOverlay {
       if (capView.z < 0 && cap.w > 0 && cap.z >= -cap.w && cap.z <= cap.w) {
         const dx = x - (cap.x / cap.w + 1) * width / 2;
         const dy = y - (1 - cap.y / cap.w) * height / 2;
-        const distance = Math.hypot(dx, dy), radius = style.kind === "animal" || style.kind === "zombie" ? 13 : style.kind === "chest" ? 7.5 : 5.5;
+        const distance = Math.hypot(dx, dy), radius = marker.category === "animal" ? 13 : style.kind === "chest" ? 7.5 : 5.5;
         if (distance <= (selected ? 18 : Math.max(9, radius + 3))) {
           // An actual badge takes precedence over a different marker's beam
           // passing underneath it; padded targets still rank by pixel distance.
@@ -561,14 +608,15 @@ export class MapLootOverlay {
     this.resources = null;
     this.selectionResources = null;
     this.warningResources = null;
+    this.frogRings = null;
     this.capacity = 0;
   }
 
   dispose() {
     if (this.disposed) return;
     this.releaseResources();
-    this.zombieTexture?.dispose();
-    this.zombieTexture = null;
+    for (const entry of this.icons.values()) entry.texture?.dispose();
+    this.icons.clear();
     this.markers = this.visibleMarkers = [];
     this.selectedId = null;
     this.root.visible = false;
