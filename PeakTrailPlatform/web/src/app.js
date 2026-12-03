@@ -1924,7 +1924,10 @@ async function startWatch(id, { replaceUrl = true, watchCode = null, capture = f
       }
     },
     onMotion: batch => {
-      if (watch.active && state.watch.client === client && watch.trace) appendPacketMotion(watch.trace, batch);
+      if (watch.active && state.watch.client === client && watch.trace) {
+        appendPacketMotion(watch.trace, batch);
+        viewer?.observeSummitMotion(watch.trace, batch.samples);
+      }
     },
     onAirport: data => {
       if (watch.active && state.watch.client === client) airportPlayers.update(data);
@@ -2172,7 +2175,7 @@ async function renderDataNow() {
       const displayMap = state.mapPack ? { ...state.mapPack, layers: state.routeView.layers } : null;
       if (state.watch?.active) liveCameraController.checkpoint(viewer, { runId: state.trace?.manifest?.sessionId });
       await viewer.setData({ mapPack: displayMap, trace: state.trace, useMap, activeSegment,
-        viewIntent: state.mapViewIntent });
+        viewIntent: state.mapViewIntent, packetEpoch: state.watch?.active && state.watch.kind === "packet" ? state.watch.epoch : null });
       state.lastRenderSignature = signature;
     }
     viewer.setGameAssetPack(state.gameAssetPack);
@@ -3042,8 +3045,11 @@ function syncFollowHud(detail) {
     const name = detail?.name ?? (viewer?.followTargetId != null ? participantName(viewer.followTargetId) : "");
     elements.followHudText.textContent = state.watch?.active ? tr(`跟随 · ${name}`, `Following · ${name}`)
       : tr(`${viewMode === "interior" ? "关内向外观测" : "外侧观测"} · ${name} · ${auto ? "自动轮换 60s" : "已锁定"}`, `${viewMode === "interior" ? "Interior observation" : "Exterior observation"} · ${name} · ${auto ? "Auto cycle · 60s" : "Locked"}`);
+    const packetHint = viewMode === "summit" ? tr("俯瞰顶峰", "Summit overlook")
+      : viewMode === "kiln" ? tr("俯瞰熔炉平台", "Kiln platform view")
+      : viewMode === "caldera" ? tr("俯瞰火山", "Caldera overhead view") : tr("朝向山体", "Facing uphill");
     $("followHudHint").textContent = viewer?.isPacketNavigation
-      ? tr("朝向山体 · 滚轮或双指缩放", "Facing uphill · Scroll or pinch to zoom")
+      ? packetHint + tr(" · 滚轮或双指缩放", " · Scroll or pinch to zoom")
       : watchText("地形避让 · Esc 退出 · Tab 换人 · 拖动环绕 · 滚轮缩放");
   }
   for (const row of elements.playerList.querySelectorAll(".player-row")) {

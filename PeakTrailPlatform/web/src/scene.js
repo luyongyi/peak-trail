@@ -31,6 +31,7 @@ import { chooseRenderPolicy, renderErrorName } from "./render-policy.js";
 import { mountMapDiagnostics } from "./map-diagnostics.js";
 import { tr, formatNumber } from "./i18n.js";
 import { packetPoseAt } from "./packet-motion.js";
+import { summitLandmarks, firstSummitArrival, firstMotionArrival } from "./summit-follow.js";
 
 function collectWaterDepthEntries(root, heightScale) {
   const entries = [];
@@ -471,7 +472,7 @@ export class TrailScene {
   }
 
 
-  async setData({ mapPack, trace, useMap, activeSegment, viewIntent = null }) {
+  async setData({ mapPack, trace, useMap, activeSegment, viewIntent = null, packetEpoch = null }) {
     if (mapPack || trace) this.setAirportVisible?.(false);
     this.clearMapLootFocus();
     this.lootFocusTerrain?.dispose();
@@ -485,9 +486,15 @@ export class TrailScene {
     const autoFrame = !retainReplayCamera || Boolean(retainedPreset);
     if (this.trace !== trace) this.setFollowTarget(null, { reason: "data" });
     if (this.trace !== trace) this.playerPortraits.clear();
+    const samePacketRun = packetEpoch != null && this.packetEpoch === packetEpoch && trace?.manifest?.sessionId
+      && this.trace?.manifest?.sessionId === trace.manifest.sessionId;
+    if ((!samePacketRun && this.trace !== trace) || this.mapPack?.mapPackId !== mapPack?.mapPackId
+        || this.packetEpoch !== packetEpoch) this.summitArrival = Infinity;
+    this.packetEpoch = packetEpoch;
     this.mapPack = mapPack || null;
     this.trace = trace || null;
     this.useMap = Boolean(useMap && mapPack);
+    this.summitShot = this.isPacketNavigation && this.useMap ? summitLandmarks(mapPack) : null;
     this.viewIntent = viewIntent === "summit" ? "summit" : null;
     const firstMountain = mapPack?.layers?.find((layer) => String(layer.biome).toLowerCase() !== "void");
     this.activeSegment = activeSegment === null ? null
@@ -893,6 +900,7 @@ export class TrailScene {
   }
 
   buildTracks() {
+    if (this.summitShot) this.summitArrival = firstSummitArrival(this.trace, this.summitShot, this.summitArrival);
     disposeObject(this.trailRoot);
     this.playerObjects.clear();
     const sampleHz = Number(this.trace.manifest.sampleHz) || 5;
@@ -1027,6 +1035,11 @@ export class TrailScene {
 
   get isPacketNavigation() {
     return this.trace?.manifest?.positionAuthority === "photon-character-hip";
+  }
+
+  observeSummitMotion(trace, samples) {
+    if (this.summitShot && trace === this.trace)
+      this.summitArrival = firstMotionArrival(trace, this.summitShot, samples, this.summitArrival);
   }
 
   setPlayerPortrait(playerId, url) {
@@ -1311,6 +1324,7 @@ export class TrailScene {
     if (next === null ? this.followTargetId == null : next === this.followTargetId) return;
     this.clearMapLootFocus();
     this.followTargetId = next;
+    if (next === null) this.setFollowFov(null);
     if (this.sectionPlane) this.sectionPlane.footing.value.w = 0;
     this.surveyPreset = null;
     ++this.cameraSelectionRevision;
@@ -1327,7 +1341,7 @@ export class TrailScene {
       this.updateFollowAnchor();
       const offset = this.followTmp.copy(this.camera.position).sub(this.followAnchor);
       const context = this.followViewContext();
-      this.followViewMode = context.axisFollow ? "axis" : context.interior ? "interior" : "exterior";
+      this.followViewMode = context.mode;
       this.followDistance = this.followDefaultDistance = context.defaultDistance;
       this.followAzimuth = Math.atan2(offset.x, offset.z);
       this.followPitch = 0.22;
@@ -1454,11 +1468,48 @@ export class TrailScene {
       && enclosure.sourceRootName === "VolcanoModel" && enclosure.sourceModelName === "Pipe"
       && enclosure.interiorReferenceSource === "source-model-axis" ? interiorReference : null;
     const interior = !axisFollow && !openFacade && interiorLayer;
+    const platformKind = this.isPacketNavigation && this.useMap && !this.airportPoints
+      ? axisFollow ? "kiln" : this.activeSegment === 3 && this.mapPack?.route?.branch === "volcano-kiln" ? "caldera" : null
+      : null;
+    const platformView = platformKind ? { kind: platformKind, center: axisFollow?.center,
+      heightScale: this.heightScale, aspect: this.camera.aspect, fov: this.followOriginalFov ?? this.camera.fov } : null;
+    const mode = platformKind || (axisFollow ? "axis" : interior ? "interior" : "exterior");
     const defaultDistance = axisFollow || openFacade ? OPEN_FINALE_FOLLOW_DISTANCE : interior ? FOLLOW_INTERIOR_DISTANCE : FOLLOW_DISTANCE;
-    return { layer, interior, openFacade, defaultDistance, interiorReference, axisFollow };
+    return { layer, interior, openFacade, defaultDistance, interiorReference, axisFollow, platformView, mode };
+  }
+
+  setFollowFov(value) {
+    if (value == null && this.followOriginalFov == null) return;
+    if (value != null) this.followOriginalFov ??= this.camera.fov;
+    const next = value ?? this.followOriginalFov;
+    if (value == null) this.followOriginalFov = null;
+    if (this.camera.fov === next) return;
+    this.camera.fov = next;
+    this.camera.updateProjectionMatrix();
+  }
+
+  updateSummitFollow() {
+    if (!this.summitShot || this.activeSegment !== 4 || !(this.currentTime >= this.summitArrival)) return false;
+    if (this.followViewMode !== "summit") {
+      this.followViewMode = "summit";
+      this.followDistance = this.followDefaultDistance = FOLLOW_DISTANCE;
+      this.followRig.reset();
+      this.emitFollowStatus();
+    }
+    this.setFollowFov(null);
+    this.followForegroundNear = 0.08;
+    const { eye, target } = this.summitShot;
+    const focus = this.controls.target.set(target[0] - this.origin.x,
+      (target[1] - this.origin.y) * this.heightScale, this.origin.z - target[2]);
+    this.camera.position.set(eye[0] - this.origin.x, (eye[1] - this.origin.y) * this.heightScale,
+      this.origin.z - eye[2]).sub(focus).multiplyScalar(this.followDistance / this.followDefaultDistance).add(focus);
+    this.camera.lookAt(focus);
+    this.camera.updateWorldMatrix(true, false);
+    return true;
   }
 
   updateFollowCamera(deltaSeconds) {
+    if (this.updateSummitFollow()) return;
     const object = this.playerObjects.get(this.followTargetId);
     if (!object?.marker || !this.canFollowPlayer(this.followTargetId) || !this.updateFollowAnchor()) {
       if (this.followAutoRotate) {
@@ -1479,7 +1530,7 @@ export class TrailScene {
     const fixedFollow = this.isPacketNavigation;
     this.currentTerrainQuery();
     const context = this.followViewContext();
-    const viewMode = context.axisFollow ? "axis" : context.interior ? "interior" : "exterior";
+    const viewMode = context.mode;
     if (viewMode !== this.followViewMode || context.defaultDistance !== this.followDefaultDistance) {
       const keepZoom = this.facadeState?.available && this.followDistance !== this.followDefaultDistance;
       this.followViewMode = viewMode;
@@ -1495,7 +1546,7 @@ export class TrailScene {
     const manual = !fixedFollow && !context.axisFollow && this.followUserOrbit;
     const climbAzimuth = !fixedFollow && !context.interior && context.layer?.segment >= 0 && context.layer.segment < 4
       && uphillLandmarkBuilds.has(String(this.mapPack?.gameBuildId)) ? 0 : null;
-    const section = context.openFacade ? this.sectionPlane : null;
+    const section = context.openFacade && !context.platformView ? this.sectionPlane : null;
     if (section) {
       section.footing.value.set(this.followAnchor.x, this.followAnchor.y + 0.15, this.followAnchor.z, 3);
       // Pipe's native faces point into the shaft. An outside axis orbit must
@@ -1508,12 +1559,13 @@ export class TrailScene {
       cameraPosition: this.camera.position, distance: this.followDistance,
       azimuth: this.followAzimuth, pitch: this.followPitch, manual, fixedFollow,
       climbAzimuth, interior: context.interior, interiorReference: context.interiorReference,
-      axisFollow: context.axisFollow,
+      axisFollow: context.axisFollow, platformView: context.platformView,
       sectionPlane: section,
       discontinuity: this.followDiscontinuity,
     });
     this.followDiscontinuity = false;
     if (!result) return;
+    this.setFollowFov(result.fov);
     if (!manual) { this.followAzimuth = result.azimuth; this.followPitch = result.pitch; }
     this.camera.position.copy(result.position);
     this.camera.lookAt(result.target);
@@ -1523,7 +1575,7 @@ export class TrailScene {
     // or deleting a whole merged terrain renderer. Close indoor views keep
     // the player comfortably beyond the plane; no camera push or edge fade.
     const depth = -this.followTmp.copy(this.followAnchor).applyMatrix4(this.camera.matrixWorldInverse).z;
-    this.followForegroundNear = fixedFollow ? Math.max(0.08, Math.min(6, depth * 0.2)) : 0.08;
+    this.followForegroundNear = fixedFollow && !context.platformView ? Math.max(0.08, Math.min(6, depth * 0.2)) : 0.08;
     if ((fixedFollow || context.axisFollow) && section) {
       const back = result.position, target = result.target;
       orientSectionPlane(section, back.x - target.x, back.z - target.z, back);
@@ -1535,7 +1587,10 @@ export class TrailScene {
   updateSectionPlane() {
     const section = this.sectionPlane;
     if (!section) return;
-    if (!this.facadeState?.available || this.facadeState.visible) {
+    const uncutKiln = this.isPacketNavigation && this.activeSegment === 4
+      && (this.mapPack?.route?.branch === "volcano-kiln" || this.mapPack?.mapEnclosures?.enclosures?.some(
+        entry => entry.segment === 4 && entry.sourceRootName === "VolcanoModel" && entry.sourceModelName === "Pipe"));
+    if (!this.facadeState?.available || this.facadeState.visible || uncutKiln) {
       section.value.w = 0;
       section.footing.value.w = 0;
       return;

@@ -12,6 +12,7 @@ import { pointInBounds, markerInDisplayBounds } from "../src/trail-spatial.js";
 import { SpectatorCamera, FOLLOW_DISTANCE, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE, FOLLOW_INTERIOR_DISTANCE, FOLLOW_INTERIOR_MIN_DISTANCE, FOLLOW_INTERIOR_MAX_DISTANCE } from "../src/spectator-camera.js";
 import { followLayerAtPosition } from "../src/map-enclosures.js";
 import { fitSurveyCamera } from "../src/survey-camera-fit.js";
+import { firstSummitArrival, firstMotionArrival, summitLandmarks } from "../src/summit-follow.js";
 
 // The real TrailScene methods and ReplayCamera own state transitions. Only
 // WebGL, terrain-query and world-rendering ports are replaced with small spies.
@@ -21,7 +22,7 @@ const source = (await readFile(new URL("../src/scene.js", import.meta.url), "utf
 const ports = { ...i18n, THREE, chooseOverviewDirection, fitPerspectivePoints, chooseRecordedInteriorPose, isInteriorLayer, latestLifeEventBefore,
   MARKER_LIFE_EVENT_TYPES, pointInBounds, markerInDisplayBounds, FOLLOW_DISTANCE, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE,
   FOLLOW_INTERIOR_DISTANCE, FOLLOW_INTERIOR_MIN_DISTANCE, FOLLOW_INTERIOR_MAX_DISTANCE, followLayerAtPosition,
-  fitSurveyCamera, createSectionPlane, orientSectionPlane,
+  fitSurveyCamera, createSectionPlane, orientSectionPlane, firstSummitArrival, firstMotionArrival, summitLandmarks,
   updateRecordedMineVisibility() {}, updateMapFogSurfaceVisibility() {} };
 const TrailScene = new Function(...Object.keys(ports), `${source}\nreturn TrailScene;`)(...Object.values(ports));
 
@@ -404,10 +405,10 @@ test("overview follows a spatially unique interior player without inventing a ce
   } finally { f.cleanup(); }
 });
 
-test("Kiln follow uses its authenticated model axis with the same origin and height transform as players", () => {
+test("packet Kiln follows height on the native Pipe axis in rendered coordinates", () => {
   const f = fixture(), { scene } = f;
   try {
-    scene.activeSegment = 4;
+    scene.useMap = true; scene.activeSegment = 4;
     scene.origin.set(20, 100, 200);
     scene.heightScale = 2;
     scene.mapPack.layers[1].name = "Volcano_Segment";
@@ -419,9 +420,11 @@ test("Kiln follow uses its authenticated model axis with the same origin and hei
     scene.setFollowTarget("inside"); scene.updateFollowCamera(1 / 60);
     const request = f.rigCalls.at(-1).options;
     assert.deepEqual(request.axisFollow, { center: [20, 1560, -1900] });
-    assert.equal(request.fixedFollow, true, "axis orbit takes priority within the rig for packet navigation");
+    assert.deepEqual(request.platformView.center, [20, 1560, -1900]);
+    assert.equal(request.platformView.kind, "kiln");
+    assert.equal(request.sectionPlane, null);
     assert.equal(request.interior, false, "legacy collision-constrained interior mode is not selected");
-    assert.equal(scene.followViewMode, "axis");
+    assert.equal(scene.followViewMode, "kiln");
     assert.equal(scene.followDistance, 36);
     scene.facadeState.visible = true; scene.updateFollowCamera(1 / 60);
     assert.deepEqual(f.rigCalls.at(-1).options.axisFollow, request.axisFollow, "changing the facade cannot change the authored camera axis");
@@ -441,7 +444,7 @@ test("Kiln follow uses its authenticated model axis with the same origin and hei
   } finally { f.cleanup(); }
 });
 
-test("outside Kiln axis following cuts the near half while retaining inward-facing far walls and the contact patch", () => {
+test("non-packet Kiln orbit retains its cut and contact patch", () => {
   const f = fixture(), { scene } = f;
   try {
     scene.activeSegment = 4;
@@ -449,7 +452,6 @@ test("outside Kiln axis following cuts the near half while retaining inward-faci
     scene.mapPack.mapEnclosures = { enclosures: [{ segment: 4, sourceRootName: "VolcanoModel", sourceModelName: "Pipe",
       interiorReferenceSource: "source-model-axis", interiorReference: [0,0,0] }] };
     scene.facadeState = { available: true, visible: false };
-    scene.trace.manifest.positionAuthority = "photon-character-hip";
     scene.followRig = new SpectatorCamera({ THREE, query: scene.followTerrain });
     const player = f.player("inside", { segment: 4 });
     player.marker.position.set(25,80,0);
@@ -475,6 +477,52 @@ test("outside Kiln axis following cuts the near half while retaining inward-faci
     scene.mapPack.mapEnclosures.enclosures[0].sourceModelName = "Temple Structure Outer";
     scene.updateFollowCamera(1/60);
     assert.equal(scene.sectionPlane.keepContactWall, true);
+  } finally { f.cleanup(); }
+});
+
+test("packet camera changes at the chapter and first team arrival; rewind restores the uncut shaft", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    scene.useMap = true;
+    scene.trace.manifest.positionAuthority = "photon-character-hip";
+    scene.mapPack.route = { branch: "volcano-kiln" };
+    scene.mapPack.layers[0].segment = 3;
+    scene.mapPack.layers[0].name = "Caldera_Segment";
+    scene.mapPack.layers[1].name = "Volcano_Segment";
+    scene.mapPack.mapEnclosures = { enclosures: [{ segment: 4, sourceRootName: "VolcanoModel", sourceModelName: "Pipe",
+      interiorReferenceSource: "source-model-axis", interiorReference: [0, 80, 40] }] };
+    scene.facadeState = { available: true, visible: false };
+    scene.followRig = new SpectatorCamera({ THREE, query: scene.followTerrain });
+    const climber = f.player("still in shaft", { segment: 4 });
+    scene.activeSegment = 3;
+    scene.setFollowTarget("still in shaft");
+    scene.updateFollowCamera(1 / 60);
+    assert.equal(scene.followViewMode, "caldera");
+    scene.activeSegment = 4;
+    scene.updateFollowCamera(1 / 60);
+    scene.updateSectionPlane();
+    assert.equal(scene.followViewMode, "kiln");
+    assert.equal(scene.camera.position.x, 0);
+    assert.equal(scene.camera.position.z, -40);
+    assert.equal(scene.sectionPlane.value.w, 0);
+    assert.equal(scene.sectionPlane.footing.value.w, 0);
+    assert.notEqual(scene.camera.fov, 38);
+    scene.summitShot = { eye: [7, 1340, 2121], target: [14, 1200, 2180] };
+    scene.summitArrival = 20;
+    scene.currentTime = 20;
+    climber.marker.userData.followable = false;
+    scene.updateFollowCamera(1 / 60);
+    assert.equal(scene.followViewMode, "summit");
+    assert.equal(scene.followTargetId, "still in shaft");
+    assert.deepEqual(scene.camera.position.toArray(), [7, 1340, -2121]);
+    assert.deepEqual(scene.controls.target.toArray(), [14, 1200, -2180]);
+    assert.equal(scene.camera.fov, 38);
+    scene.currentTime = 19;
+    climber.marker.userData.followable = true;
+    scene.updateFollowCamera(1 / 60);
+    assert.equal(scene.followViewMode, "kiln");
+    scene.setFollowTarget(null);
+    assert.equal(scene.camera.fov, 38);
   } finally { f.cleanup(); }
 });
 

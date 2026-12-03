@@ -98,6 +98,63 @@ test("navigation keeps the same axis in enclosures, after seeks and during zoom"
   }
 });
 
+test("packet Kiln rides the Pipe axis vertically and frames platforms through the gates on desktop and portrait", () => {
+  const center = [32, 884.69, -2047];
+  const source = { cast() { throw Error("the Kiln camera must not pick a new angle against a shell"); } };
+  for (const aspect of [16 / 9, 1, 390 / 844]) {
+    const rig = new SpectatorCamera({ THREE, query: source });
+    const options = { fixedFollow: true, manual: true, axisFollow: { center }, azimuth: 2,
+      platformView: { kind: "kiln", center, aspect }, distance: 36 };
+    let lastEyeY = -Infinity;
+    for (const [y, x, z] of [[861, 0, 89.2], [920, -40.2, 0], [950, 0, -40.2], [1100, 40.2, 0], [1184, 0, -90]]) {
+      const player = v(center[0] + x, y, center[2] + z);
+      const first = rig.update(player, .01, options).position.clone();
+      const shot = rig.update(player, .04, { ...options, azimuth: -2, discontinuity: true });
+      const height = shot.position.y - y;
+      assert.ok(first.equals(shot.position));
+      assert.equal(shot.mode, "kiln-platform");
+      assert.deepEqual([shot.position.x, shot.position.z], [center[0], center[2]]);
+      assert.ok(shot.position.y > lastEyeY, "ascending the route cannot move the eye down");
+      assert.ok(height >= 28 && height < 75 && shot.fov <= 122.00001);
+      if (aspect >= 1 && y === 950) assert.ok(height < 33, "only one platform overhead inside the shaft");
+      assert.equal(shot.azimuth, 0);
+      assert.ok(Math.abs(shot.pitch * 180 / Math.PI - 87) < 1e-9);
+      const camera = new THREE.PerspectiveCamera(shot.fov, aspect, .1, 20000);
+      camera.position.copy(shot.position); camera.lookAt(shot.target); camera.updateMatrixWorld();
+      const ndc = player.clone().project(camera);
+      assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)) < .96, `platform edge visible: ${aspect} ${player.toArray()} ${ndc.toArray()}`);
+      lastEyeY = shot.position.y;
+    }
+    const normal = rig.update(v(32, 932, -2047), .02, options);
+    const savedHeight = normal.position.y - 932;
+    const zoom = rig.update(v(32, 932, -2047), .02, { ...options, distance: 18 });
+    assert.ok(Math.abs(zoom.position.y - 932 - savedHeight * .5) < 1e-9);
+    assert.equal(zoom.fov, normal.fov);
+  }
+});
+
+test("Caldera camera remains over the scout facing uphill as the lava and player elevation change", () => {
+  const rig = new SpectatorCamera({ THREE, query: { cast() { throw Error("fixed volcano view must not collide"); } } });
+  const options = { fixedFollow: true, platformView: { kind: "caldera", aspect: .5 }, azimuth: 2, manual: true };
+  let previousDirection, clearance;
+  for (const anchor of [v(11, 700, 125), v(-8, 720, 132), v(-60, 690, 51)]) {
+    const shot = rig.update(anchor, 1 / 31, options);
+    assert.equal(shot.mode, "caldera-platform");
+    assert.equal(shot.position.x, anchor.x); assert.equal(shot.position.z, anchor.z);
+    assert.ok(clearance === undefined || Math.abs(shot.position.y - anchor.y - clearance) < 1e-9);
+    const direction = shot.target.clone().sub(shot.position).normalize();
+    assert.ok(direction.z < 0 && direction.y < -.95);
+    if (previousDirection) assert.ok(previousDirection.distanceTo(direction) < 1e-9);
+    previousDirection = direction; clearance = shot.position.y - anchor.y;
+    const camera = new THREE.PerspectiveCamera(shot.fov, .5, .1, 20000);
+    camera.position.copy(shot.position); camera.lookAt(shot.target); camera.updateMatrixWorld();
+    assert.ok(Math.abs(anchor.clone().project(camera).y) < .6);
+  }
+  assert.equal(rig.update(v(), .02, { fixedFollow: true, platformView: { kind: "kiln", center: [2, NaN, 0] } }).mode, "exterior");
+  const ordinaryRig = new SpectatorCamera({ THREE, query: null });
+  assert.equal(ordinaryRig.update(v(), .02, { ...options, fixedFollow: false, manual: true }).mode, "exterior");
+});
+
 test("verified axis follow keeps camera, player and pillar in order without querying collisions", () => {
   const query = { calls: 0, cast() { this.calls++; throw new Error("axis follow must not shorten around a wall"); } };
   const rig = new SpectatorCamera({ THREE, query });

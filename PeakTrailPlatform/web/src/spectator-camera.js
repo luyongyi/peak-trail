@@ -12,6 +12,11 @@ export const FOLLOW_INTERIOR_MAX_DISTANCE = 28;
 const TAU = Math.PI * 2;
 const INTERIOR_CONE = Math.PI * 5 / 12;
 const FOLLOW_DOWN_ANGLE = 0.6;
+const DEG = Math.PI / 180;
+// Metres in the authored Pipe frame. In the recorded climb the inside platforms
+// reach 40 m from the axis; the entrance and the exit bridge run along Z.
+const KILN_HALF_WIDTH = 47;
+const KILN_GATE_DEPTH = 100;
 const AXIS_DIRECTION_ENTER = 4, AXIS_DIRECTION_LEAVE = 2;
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -328,6 +333,44 @@ export class SpectatorCamera {
       mode: interior ? "interior" : "exterior" };
   }
 
+  updatePlatform(anchor, options) {
+    const view = options.platformView, kiln = view.kind === "kiln";
+    const aspect = Number.isFinite(view.aspect) && view.aspect > 0 ? view.aspect : 1;
+    const zoomDistance = kiln ? 36 : FOLLOW_DISTANCE;
+    const zoom = clamp(Number(options.distance) || zoomDistance, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE) / zoomDistance;
+    const tilt = (kiln ? 3 : 15) * DEG; // From vertical; render -Z is uphill.
+    const cos = Math.cos(tilt), sin = Math.sin(tilt);
+    let halfWidth = 21, halfDepth = 21, lift = 40;
+    if (kiln) {
+      halfWidth = KILN_HALF_WIDTH;
+      const scale = Number.isFinite(view.heightScale) && view.heightScale > 0 ? view.heightScale : 1;
+      const abovePipeOrigin = (anchor.y - view.center[1]) / scale;
+      // The pipe origin is at Y=884.69. Expand the view along the route in the
+      // entrance below it and in the upper collar before the summit trigger.
+      const gate = clamp(Math.max((19 - abovePipeOrigin) / 40, (abovePipeOrigin - 279) / 16), 0, 1);
+      halfDepth = KILN_HALF_WIDTH + (KILN_GATE_DEPTH - KILN_HALF_WIDTH) * gate;
+      // Roughly one platform above the climb. Several storeys overhead put the
+      // floor of the next platform in front of the current one.
+      lift = 28;
+    }
+    // At a narrow viewport or either shaft gate, gain only the altitude needed
+    // to fit the whole platform. The player's horizontal motion cannot move or
+    // zoom the Kiln camera. The elongated entrances need depth but no extra width.
+    const maxHalfFov = 61 * DEG;
+    lift = Math.max(lift, halfDepth / Math.tan(maxHalfFov - tilt),
+      (halfWidth / (aspect * Math.tan(maxHalfFov)) + halfDepth * sin) / cos);
+    const halfFov = Math.max(tilt + Math.atan(halfDepth / lift),
+      Math.atan2(halfWidth, aspect * (lift * cos - halfDepth * sin)));
+    const fov = 2 * halfFov / DEG;
+    const x = kiln ? view.center[0] : anchor.x, z = kiln ? view.center[2] : anchor.z;
+    const elevation = lift * zoom;
+    this.position.set(x, anchor.y + elevation, z);
+    this.look.set(x, anchor.y, z - elevation * Math.tan(tilt));
+    return { position: this.position, target: this.look, distance: this.position.distanceTo(anchor),
+      desiredDistance: options.distance || zoomDistance, azimuth: 0, pitch: Math.PI / 2 - tilt,
+      fov, constrained: false, relocated: false, mode: this.mode };
+  }
+
   // The caller opts in only for the verified native Pipe axis. This track is
   // independent of wall collisions: foreground objects are handled by the
   // renderer rather than shortening the camera boom or choosing another side.
@@ -385,9 +428,13 @@ export class SpectatorCamera {
     if (!anchor || ![anchor.x, anchor.y, anchor.z].every(Number.isFinite)) return null;
     const axisCenter = options.axisFollow?.center;
     const axisFollow = Array.isArray(axisCenter) && axisCenter.length === 3 && axisCenter.every(Number.isFinite);
+    const view = options.platformView;
+    const platform = options.fixedFollow && (view?.kind === "caldera" || view?.kind === "kiln" &&
+      Array.isArray(view.center) && view.center.length === 3 && view.center.every(Number.isFinite));
     const mode = options.interior ? "interior" : "exterior";
-    const cameraMode = axisFollow ? "axis" : options.fixedFollow ? `fixed-${mode}` : mode;
+    const cameraMode = platform ? `${view.kind}-platform` : axisFollow ? "axis" : options.fixedFollow ? `fixed-${mode}` : mode;
     if (cameraMode !== this.mode) { this.reset(); this.mode = cameraMode; }
+    if (platform) return this.updatePlatform(anchor, options);
     if (axisFollow) return this.updateAxis(anchor, deltaSeconds, options);
     if (options.fixedFollow) return this.updateFixed(anchor, options);
     if (mode === "interior") return this.updateInterior(anchor, deltaSeconds, options);
