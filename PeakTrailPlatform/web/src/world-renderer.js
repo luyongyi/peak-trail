@@ -179,8 +179,15 @@ export class WorldRenderer {
       // the observed quaternion. Lengths in this mesh are native metres.
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(frogRangeSegments(true), 3));
-      const material = new THREE.LineBasicMaterial({ color: 0xff886b, depthWrite: false });
-      group.add(new THREE.LineSegments(geometry, material));
+      // Swamp reeds and mist often cover the whole cone. Keep a muted
+      // silhouette through them, with the unobstructed portion brighter.
+      for (const occluded of [true, false]) {
+        const material = new THREE.LineBasicMaterial({ color: 0xff886b, transparent: true,
+          opacity: occluded ? 0.55 : 0.95, depthTest: !occluded, depthWrite: false, toneMapped: false });
+        const outline = new THREE.LineSegments(geometry, material);
+        outline.renderOrder = occluded ? 60 : 61;
+        group.add(outline);
+      }
     } else if (object.kind === 'fog_safe_zone') {
       const safe = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.MeshBasicMaterial({ color: 0x9bdeb8, wireframe: true, transparent: true, opacity: 0.18, depthWrite: false }));
       group.add(safe);

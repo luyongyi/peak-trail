@@ -147,6 +147,8 @@ test("grounded frog uses a solid native targeting cone rotated in Unity space an
   assert.equal(entry.text.textContent, "青蛙");
   const cone = entry.group.children[0];
   assert.equal(cone.isLineSegments, true);
+  assert.equal(cone.material.depthTest, false, "reeds cannot hide the entire targeting outline");
+  assert.equal(entry.group.children[1].material.depthTest, true);
   assert.deepEqual(cone.geometry.getAttribute("position").array, frogRangeSegments(true));
   const expected = new THREE.Vector3(0, 0, 18).applyQuaternion(rotation).add(new THREE.Vector3(7, 2, 5));
   expected.z *= -1;
