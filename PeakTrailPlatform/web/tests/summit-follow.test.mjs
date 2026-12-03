@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { PerspectiveCamera, Vector3 } from "../../vendor/three/0.180.0/build/three.module.js";
 import { atSummit, firstMotionArrival, firstSummitArrival, summitLandmarks } from "../src/summit-follow.js";
 
 const data = name => readFile(new URL(`../../data/maps/${name}.26542162.json`, import.meta.url), "utf8").then(JSON.parse);
@@ -37,17 +38,24 @@ test("all published 3.1 peak arrival planes agree with the scene's native progre
   assert.equal(summitLandmarks({ gameBuildId: peaks.gameBuildId }), null);
 });
 
-test("fixed oblique summit shot shows the entering scout and summit flare box within the vertical field", () => {
-  for (const peak of [peaks.maps[0], peaks.maps[1]]) {
+test("summit flag clears the chapter selector while the bridge and arriving scout stay on screen", () => {
+  for (const root of ["Peak", "Peak_Kiln Variant"]) {
+    const peak = peaks.maps.find(p => p.rootName === root);
     const { eye, target, arrivalZ } = forMap(peak);
     const temple = peak.rootName === "Peak";
     assert.ok(Math.abs(eye[0] - (temple ? -6.56 : 6.74)) < 0.01);
     assert.equal(eye[2], 2120.86);
-    const angle = ([x, y, z]) => Math.atan2(eye[1] - y, Math.hypot(x - eye[0], z - eye[2])) * 180 / Math.PI;
-    const bearing = angle(target);
-    assert.ok(bearing > 45 && bearing < 83);
-    for (const position of [[eye[0], 1187.7, arrivalZ], [temple ? 5.78 : 19.08, 1228.15, 2239.93]]) {
-      assert.ok(Math.abs(bearing - angle(position)) < 18);
+    for (const [width, height] of [[1258, 570], [390, 694]]) {
+      const camera = new PerspectiveCamera(38, width / height, 0.1, 20000);
+      camera.position.set(eye[0], eye[1], -eye[2]);
+      camera.lookAt(target[0], target[1], -target[2]);
+      camera.updateMatrixWorld();
+      for (const [x, y, z] of [[eye[0], 1189.82, eye[2]], [eye[0], 1187.7, arrivalZ],
+        [temple ? 6.04 : 19.34, 1233.19, 2242.54]]) {
+        const screen = new Vector3(x, y, -z).project(camera);
+        const top = (1 - screen.y) * height / 2;
+        assert.ok(Math.abs(screen.x) < 1 && top > 66 && top < height - 20);
+      }
     }
   }
 });

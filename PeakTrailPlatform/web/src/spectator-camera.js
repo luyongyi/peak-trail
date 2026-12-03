@@ -334,21 +334,27 @@ export class SpectatorCamera {
   }
 
   updatePlatform(anchor, options) {
-    const view = options.platformView, kiln = view.kind === "kiln";
+    const view = options.platformView, kiln = view.kind === "kiln", tower = kiln || view.kind === "citadel";
     const aspect = Number.isFinite(view.aspect) && view.aspect > 0 ? view.aspect : 1;
-    const zoomDistance = kiln ? 36 : FOLLOW_DISTANCE;
+    const zoomDistance = tower ? 36 : FOLLOW_DISTANCE;
     const zoom = clamp(Number(options.distance) || zoomDistance, FOLLOW_MIN_DISTANCE, FOLLOW_MAX_DISTANCE) / zoomDistance;
-    const tilt = (kiln ? 3 : 15) * DEG; // From vertical; render -Z is uphill.
+    const tilt = (tower ? 3 : 15) * DEG; // From vertical; render -Z is uphill.
     const cos = Math.cos(tilt), sin = Math.sin(tilt);
     let halfWidth = 21, halfDepth = 21, lift = 40;
-    if (kiln) {
-      halfWidth = KILN_HALF_WIDTH;
+    if (tower) {
       const scale = Number.isFinite(view.heightScale) && view.heightScale > 0 ? view.heightScale : 1;
-      const abovePipeOrigin = (anchor.y - view.center[1]) / scale;
-      // The pipe origin is at Y=884.69. Expand the view along the route in the
-      // entrance below it and in the upper collar before the summit trigger.
-      const gate = clamp(Math.max((19 - abovePipeOrigin) / 40, (abovePipeOrigin - 279) / 16), 0, 1);
-      halfDepth = KILN_HALF_WIDTH + (KILN_GATE_DEPTH - KILN_HALF_WIDTH) * gate;
+      const aboveOrigin = (anchor.y - view.center[1]) / scale;
+      if (kiln) {
+        halfWidth = KILN_HALF_WIDTH;
+        const gate = clamp(Math.max((19 - aboveOrigin) / 40, (aboveOrigin - 279) / 16), 0, 1);
+        halfDepth = halfWidth + (KILN_GATE_DEPTH - halfWidth) * gate;
+      } else {
+        // Frame the central stairs and platforms with a 60 m half-width. The
+        // entry hall at tower-base height runs 114 m off-axis in the Level_17
+        // recording. Side bridges beyond the default frame are handled below.
+        halfWidth = 60;
+        halfDepth = halfWidth + 64 * clamp((84 - aboveOrigin) / 80, 0, 1);
+      }
       // Roughly one platform above the climb. Several storeys overhead put the
       // floor of the next platform in front of the current one.
       lift = 28;
@@ -361,8 +367,19 @@ export class SpectatorCamera {
       (halfWidth / (aspect * Math.tan(maxHalfFov)) + halfDepth * sin) / cos);
     const halfFov = Math.max(tilt + Math.atan(halfDepth / lift),
       Math.atan2(halfWidth, aspect * (lift * cos - halfDepth * sin)));
+    if (view.kind === "citadel") {
+      // A few seeds have long side bridges. Keep the default tower frame
+      // until the actual player reaches its edge. In camera space their
+      // depth is lift*cos - dz*sin and their screen-up is -lift*sin - dz*cos.
+      const dx = anchor.x - view.center[0], dz = anchor.z - view.center[2];
+      const safeSlope = .92 * Math.tan(halfFov);
+      const fitWidth = (Math.abs(dx) / (aspect * safeSlope) + dz * sin) / cos;
+      const fitDepth = dz >= 0 ? dz * (cos + safeSlope * sin) / (safeSlope * cos - sin)
+        : -dz * (cos - safeSlope * sin) / (safeSlope * cos + sin);
+      lift = Math.max(lift, fitWidth, fitDepth);
+    }
     const fov = 2 * halfFov / DEG;
-    const x = kiln ? view.center[0] : anchor.x, z = kiln ? view.center[2] : anchor.z;
+    const x = tower ? view.center[0] : anchor.x, z = tower ? view.center[2] : anchor.z;
     const elevation = lift * zoom;
     this.position.set(x, anchor.y + elevation, z);
     this.look.set(x, anchor.y, z - elevation * Math.tan(tilt));
@@ -429,7 +446,8 @@ export class SpectatorCamera {
     const axisCenter = options.axisFollow?.center;
     const axisFollow = Array.isArray(axisCenter) && axisCenter.length === 3 && axisCenter.every(Number.isFinite);
     const view = options.platformView;
-    const platform = options.fixedFollow && (view?.kind === "caldera" || view?.kind === "kiln" &&
+    const platform = options.fixedFollow && (view?.kind === "caldera" || view?.kind === "gloom" ||
+      (view?.kind === "kiln" || view?.kind === "citadel") &&
       Array.isArray(view.center) && view.center.length === 3 && view.center.every(Number.isFinite));
     const mode = options.interior ? "interior" : "exterior";
     const cameraMode = platform ? `${view.kind}-platform` : axisFollow ? "axis" : options.fixedFollow ? `fixed-${mode}` : mode;

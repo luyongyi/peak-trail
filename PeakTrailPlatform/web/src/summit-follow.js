@@ -13,10 +13,10 @@ export function summitLandmarks(mapPack) {
   const flareBox = [19.08 + xOffset, 1228.15, 2239.93];
   const arrivalZ = 2134.5;
   const span = flareBox[2] - bridge[2];
-  // Aim between the first walkable approach and the flare box, so both fit in
-  // the viewer's 38° vertical field. The camera remains above the bridge.
-  const eye = [bridge[0], flareBox[1] + 1.38 * span, bridge[2]];
-  const target = [(bridge[0] + flareBox[0]) / 2, (bridge[1] + flareBox[1]) / 2, (arrivalZ + flareBox[2]) / 2];
+  // Keep the flag below the chapter selector and leave the near end of the
+  // bridge in frame when the first player crosses the arrival line.
+  const eye = [bridge[0], flareBox[1] + 1.75 * span, bridge[2]];
+  const target = [(bridge[0] + flareBox[0]) / 2, (bridge[1] + flareBox[1]) / 2, (arrivalZ + flareBox[2]) / 2 + 3];
   return { arrivalZ, eye, target, bounds: peak.collisionBounds };
 }
 

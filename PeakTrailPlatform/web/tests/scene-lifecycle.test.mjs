@@ -571,6 +571,14 @@ test("terminal chapters open the classified exterior once mounted, preserve prop
   const before = scene.cameraSelectionRevision;
   scene.enterInteriorView(false, { reason: "data" });
   assert.equal(scene.cameraSelectionRevision, before + 1, "arrival in an open chapter uses the external survey");
+  scene.trace = { manifest: { positionAuthority: "photon-character-hip" } };
+  scene.mapPack.route = { ...scene.mapPack.route, branch: "swamp-temple" };
+  scene.syncExteriorVisibility();
+  assert.deepEqual(notifications.at(-1), { available: false, visible: false }, "an uncut navigation view has no section switch");
+  assert.equal(wall.visible, true);
+  scene.trace = null;
+  scene.syncExteriorVisibility();
+  assert.equal(notifications.at(-1).available, true, "map exploration can still open a section");
   wall.geometry.dispose(); wall.material.dispose();
 });
 

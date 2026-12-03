@@ -3045,11 +3045,15 @@ function syncFollowHud(detail) {
     const name = detail?.name ?? (viewer?.followTargetId != null ? participantName(viewer.followTargetId) : "");
     elements.followHudText.textContent = state.watch?.active ? tr(`跟随 · ${name}`, `Following · ${name}`)
       : tr(`${viewMode === "interior" ? "关内向外观测" : "外侧观测"} · ${name} · ${auto ? "自动轮换 60s" : "已锁定"}`, `${viewMode === "interior" ? "Interior observation" : "Exterior observation"} · ${name} · ${auto ? "Auto cycle · 60s" : "Locked"}`);
-    const packetHint = viewMode === "summit" ? tr("俯瞰顶峰", "Summit overlook")
-      : viewMode === "kiln" ? tr("俯瞰熔炉平台", "Kiln platform view")
-      : viewMode === "caldera" ? tr("俯瞰火山", "Caldera overhead view") : tr("朝向山体", "Facing uphill");
+    const packetHint = {
+      summit: ["俯瞰顶峰", "Summit overlook"],
+      kiln: ["俯瞰熔炉平台", "Kiln platform view"],
+      citadel: ["俯瞰城塞平台", "Citadel platform view"],
+      caldera: ["俯瞰火山", "Caldera overhead view"],
+      gloom: ["俯瞰雾沼", "Gloom overhead view"],
+    }[viewMode] ?? ["朝向山体", "Facing uphill"];
     $("followHudHint").textContent = viewer?.isPacketNavigation
-      ? packetHint + tr(" · 滚轮或双指缩放", " · Scroll or pinch to zoom")
+      ? tr(...packetHint) + tr(" · 滚轮或双指缩放", " · Scroll or pinch to zoom")
       : watchText("地形避让 · Esc 退出 · Tab 换人 · 拖动环绕 · 滚轮缩放");
   }
   for (const row of elements.playerList.querySelectorAll(".player-row")) {

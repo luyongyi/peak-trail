@@ -58,6 +58,11 @@ const PLAYER_COLORS = [
 ];
 
 const OPEN_FINALE_FOLLOW_DISTANCE = 36;
+function finaleModelKind(enclosure) {
+  if (enclosure?.sourceRootName === "VolcanoModel" && enclosure.sourceModelName === "Pipe") return "kiln";
+  if (enclosure?.sourceRootName === "Gloom Temple" && enclosure.sourceModelName === "Temple Structure Outer") return "citadel";
+  return null;
+}
 // The serialized progress points in these builds all advance along Unity +Z.
 // Web map Z is reflected, so a camera behind the climber has azimuth zero.
 const uphillLandmarkBuilds = new Set(["25739797", "26134529", "26155610", "26542162"]);
@@ -1462,19 +1467,24 @@ export class TrailScene {
     const center = enclosure?.interiorReference;
     const interiorReference = Array.isArray(center) && center.length === 3 && center.every(Number.isFinite)
       ? { center: [center[0] - this.origin.x, (center[1] - this.origin.y) * this.heightScale, this.origin.z - center[2]] } : null;
-    // The Kiln's authored Pipe axis remains fixed as the player climbs around
-    // it. Do not derive an orbit centre from map bounds or moving players.
-    const axisFollow = layer?.segment === 4 && this.activeSegment === 4 && interiorReference
-      && enclosure.sourceRootName === "VolcanoModel" && enclosure.sourceModelName === "Pipe"
-      && enclosure.interiorReferenceSource === "source-model-axis" ? interiorReference : null;
-    const interior = !axisFollow && !openFacade && interiorLayer;
-    const platformKind = this.isPacketNavigation && this.useMap && !this.airportPoints
-      ? axisFollow ? "kiln" : this.activeSegment === 3 && this.mapPack?.route?.branch === "volcano-kiln" ? "caldera" : null
-      : null;
-    const platformView = platformKind ? { kind: platformKind, center: axisFollow?.center,
+    const finaleKind = layer?.segment === 4 && this.activeSegment === 4 && interiorReference &&
+      enclosure.interiorReferenceSource === "source-model-axis" ? finaleModelKind(enclosure) : null;
+    const axisFollow = finaleKind === "kiln" ? interiorReference : null;
+    let platformKind = null;
+    if (this.isPacketNavigation && this.useMap && !this.airportPoints) {
+      platformKind = finaleKind;
+      if (this.activeSegment === 3 && layer?.segment === 3) {
+        const branch = this.mapPack?.route?.branch;
+        if (branch === "volcano-kiln") platformKind = "caldera";
+        if (branch === "swamp-temple") platformKind = "gloom";
+      }
+    }
+    const platformView = platformKind ? { kind: platformKind, center: finaleKind ? interiorReference.center : undefined,
       heightScale: this.heightScale, aspect: this.camera.aspect, fov: this.followOriginalFov ?? this.camera.fov } : null;
+    const interior = !platformView && !axisFollow && !openFacade && interiorLayer;
     const mode = platformKind || (axisFollow ? "axis" : interior ? "interior" : "exterior");
-    const defaultDistance = axisFollow || openFacade ? OPEN_FINALE_FOLLOW_DISTANCE : interior ? FOLLOW_INTERIOR_DISTANCE : FOLLOW_DISTANCE;
+    const defaultDistance = axisFollow || openFacade || platformKind === "citadel"
+      ? OPEN_FINALE_FOLLOW_DISTANCE : interior ? FOLLOW_INTERIOR_DISTANCE : FOLLOW_DISTANCE;
     return { layer, interior, openFacade, defaultDistance, interiorReference, axisFollow, platformView, mode };
   }
 
@@ -1575,7 +1585,10 @@ export class TrailScene {
     // or deleting a whole merged terrain renderer. Close indoor views keep
     // the player comfortably beyond the plane; no camera push or edge fade.
     const depth = -this.followTmp.copy(this.followAnchor).applyMatrix4(this.camera.matrixWorldInverse).z;
-    this.followForegroundNear = fixedFollow && !context.platformView ? Math.max(0.08, Math.min(6, depth * 0.2)) : 0.08;
+    // Citadel's native tower axis passes through close masonry and ornaments.
+    // Its stairs remain visible with the normal near-eye clearance.
+    const clearForeground = fixedFollow && (!context.platformView || context.platformView.kind === "citadel");
+    this.followForegroundNear = clearForeground ? Math.max(0.08, Math.min(6, depth * 0.2)) : 0.08;
     if ((fixedFollow || context.axisFollow) && section) {
       const back = result.position, target = result.target;
       orientSectionPlane(section, back.x - target.x, back.z - target.z, back);
@@ -1584,13 +1597,17 @@ export class TrailScene {
     this.controls.target.copy(result.target);
   }
 
+  usesUncutFinale() {
+    if (!this.isPacketNavigation || this.activeSegment !== 4) return false;
+    const branch = this.mapPack?.route?.branch;
+    return branch === "volcano-kiln" || branch === "swamp-temple"
+      || Boolean(this.mapPack?.mapEnclosures?.enclosures?.some(entry => entry.segment === 4 && finaleModelKind(entry)));
+  }
+
   updateSectionPlane() {
     const section = this.sectionPlane;
     if (!section) return;
-    const uncutKiln = this.isPacketNavigation && this.activeSegment === 4
-      && (this.mapPack?.route?.branch === "volcano-kiln" || this.mapPack?.mapEnclosures?.enclosures?.some(
-        entry => entry.segment === 4 && entry.sourceRootName === "VolcanoModel" && entry.sourceModelName === "Pipe"));
-    if (!this.facadeState?.available || this.facadeState.visible || uncutKiln) {
+    if (!this.facadeState?.available || this.facadeState.visible || this.usesUncutFinale()) {
       section.value.w = 0;
       section.footing.value.w = 0;
       return;
@@ -2098,6 +2115,7 @@ export class TrailScene {
 
   syncExteriorVisibility() {
     let available = false;
+    const sectionEnabled = !this.usesUncutFinale();
     const center = this.mapPack?.mapEnclosures?.enclosures?.find(entry => entry.segment === this.activeSegment)?.interiorReference;
     for (const group of this.terrainRoot.children) {
       const layer = group.userData.mapLayer;
@@ -2107,7 +2125,7 @@ export class TrailScene {
       if (!current && !group.userData.kilnSkinHidden) continue;
       group.userData.kilnSkinHidden = false;
       group.traverse(mesh => {
-        if (selected && mesh.userData.exteriorFacade === true) available = true;
+        if (sectionEnabled && selected && mesh.userData.exteriorFacade === true) available = true;
         if (mesh.userData.kilnOuterSkin !== true) return;
         // Retain the complete landmark when viewed from Caldera. The summit's
         // long external supports stay peeled in every active Kiln view; its

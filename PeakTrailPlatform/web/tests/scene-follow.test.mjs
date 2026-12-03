@@ -526,6 +526,43 @@ test("packet camera changes at the chapter and first team arrival; rewind restor
   } finally { f.cleanup(); }
 });
 
+test("Gloom follows the player above ground and switches to the native Citadel shaft only in chapter five", () => {
+  const f = fixture(), { scene } = f;
+  try {
+    scene.useMap = true; scene.trace.manifest.positionAuthority = "photon-character-hip";
+    scene.mapPack.route = { branch: "swamp-temple" };
+    Object.assign(scene.mapPack.layers[0], { segment: 3, name: "Swamp_Segment" });
+    scene.mapPack.layers[1].name = "Temple_Segment";
+    const source = { segment: 4, sourceRootName: "Gloom Temple", sourceModelName: "Temple Structure Outer",
+      interiorReferenceSource: "source-model-axis", interiorReference: [7, 805.1, 2092.5] };
+    scene.mapPack.mapEnclosures = { enclosures: [source] };
+    scene.activeSegment = 3; scene.origin.set(10, 800, 2000); scene.heightScale = 2;
+    scene.followRig = new SpectatorCamera({ THREE, query: scene.followTerrain });
+    f.player("climber", { segment: 4 });
+    scene.setFollowTarget("climber"); scene.updateFollowCamera(1 / 60);
+    assert.equal(scene.followViewMode, "gloom");
+    assert.equal(scene.followForegroundNear, .08);
+    assert.equal(scene.camera.position.x, scene.followAnchor.x);
+    assert.equal(scene.camera.position.z, scene.followAnchor.z);
+    assert.equal(scene.usesUncutFinale(), false);
+    scene.activeSegment = 4;
+    scene.updateFollowCamera(1 / 60);
+    assert.equal(scene.followViewMode, "citadel");
+    assert.equal(scene.followForegroundNear, 6, "clear near-eye tower ornaments and masonry, even when the axis is inside the mesh");
+    assert.equal(scene.camera.near, .08);
+    assert.deepEqual([scene.camera.position.x, scene.camera.position.z], [-3, -92.5]);
+    assert.equal(scene.followDistance, 36, "Citadel uses the platform zoom range even when the facade has not loaded");
+    assert.equal(scene.usesUncutFinale(), true);
+    scene.facadeState = { available: true, visible: false };
+    scene.sectionPlane.value.w = scene.sectionPlane.footing.value.w = 1;
+    scene.updateSectionPlane();
+    assert.equal(scene.sectionPlane.value.w, 0); assert.equal(scene.sectionPlane.footing.value.w, 0);
+    source.interiorReferenceSource = "bounds-center";
+    assert.equal(scene.followViewContext().platformView, null, "never invent a Citadel pivot from scene bounds");
+    scene.setFollowTarget(null); assert.equal(scene.camera.fov, 38);
+  } finally { f.cleanup(); }
+});
+
 test("leaving Kiln follow returns orbit to the native axis without changing the eye or viewing direction", () => {
   const f=fixture(),{scene}=f;
   try {

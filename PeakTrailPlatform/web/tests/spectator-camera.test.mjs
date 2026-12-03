@@ -155,6 +155,47 @@ test("Caldera camera remains over the scout facing uphill as the lava and player
   assert.equal(ordinaryRig.update(v(), .02, { ...options, fixedFollow: false, manual: true }).mode, "exterior");
 });
 
+test("Citadel uses its own tower, entrance depth and constant heading, with room for platforms on mobile", () => {
+  const center = [7, 805.1, -2092.5], rig = new SpectatorCamera({ THREE, query: null });
+  for (const aspect of [16 / 9, 390 / 844]) {
+    const opts = { fixedFollow: true, platformView: { kind: "citadel", center, aspect }, distance: 36 };
+    let lastHeight = -Infinity;
+    for (const [x, y, z] of [[3.89, 806.8, 1978.29], [28, 865, 2086], [45.5, 986, 2092.5], [-39, 1184, 2130]]) {
+      const player = v(x, y, -z), shot = rig.update(player, 1/60, opts);
+      assert.equal(shot.mode, "citadel-platform"); assert.equal(shot.azimuth, 0);
+      assert.equal(shot.position.x, center[0]); assert.equal(shot.position.z, center[2]);
+      assert.ok(shot.position.y > lastHeight && shot.position.y > player.y + 30);
+      lastHeight = shot.position.y;
+      const camera = new THREE.PerspectiveCamera(shot.fov, aspect, .08, 20000);
+      camera.position.copy(shot.position); camera.lookAt(shot.target); camera.updateMatrixWorld();
+      const ndc = player.clone().project(camera);
+      assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)) < .98);
+    }
+    const centerPlayer = v(center[0], 1010, center[2]);
+    const base = rig.update(centerPlayer, .02, opts);
+    const baseEye = base.position.clone(), baseFov = base.fov;
+    for (const [dx, dz] of [[-23, 17], [32, -37], [21, 35]]) {
+      const regular = rig.update(centerPlayer.clone().add(v(dx, 0, dz)), .02, opts);
+      assert.ok(regular.position.equals(baseEye), "walking between normal platforms does not change camera altitude");
+      assert.equal(regular.fov, baseFov);
+    }
+    for (const [dx, dz] of [[121, -15], [-106, 50], [10, 121], [8, -121]]) {
+      const climber = centerPlayer.clone().add(v(dx, 0, dz));
+      const bridge = rig.update(climber, .02, opts);
+      assert.deepEqual([bridge.position.x, bridge.position.z], [center[0], center[2]]);
+      assert.equal(bridge.fov, baseFov); assert.equal(bridge.azimuth, 0);
+      const camera = new THREE.PerspectiveCamera(bridge.fov, aspect, 6, 20000);
+      camera.position.copy(bridge.position); camera.lookAt(bridge.target); camera.updateMatrixWorld();
+      const ndc = climber.clone().project(camera);
+      assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)) <= .921, "a long bridge beyond the normal tower frame remains visible");
+    }
+    const player = v(31, 820, -1850);
+    const gloom = rig.update(player, .04, { fixedFollow: true, manual: true, azimuth: Math.PI, platformView: { kind: "gloom", aspect } });
+    assert.equal(gloom.mode, "gloom-platform"); assert.equal(gloom.position.x, 31); assert.equal(gloom.position.z, -1850);
+    assert.equal(gloom.position.y, 860); assert.equal(gloom.azimuth, 0);
+  }
+});
+
 test("verified axis follow keeps camera, player and pillar in order without querying collisions", () => {
   const query = { calls: 0, cast() { this.calls++; throw new Error("axis follow must not shorten around a wall"); } };
   const rig = new SpectatorCamera({ THREE, query });
