@@ -25,7 +25,7 @@ const matrixAt = (mesh, index = 0) => { const matrix = new THREE.Matrix4(); mesh
 const positionAt = (attribute, index = 0) => [attribute.getX(index), attribute.getY(index), attribute.getZ(index)];
 const close = (actual, expected) => actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 0.0001, `${actual} != ${expected}`));
 
-test("frog sites show the original inventory portrait and a dashed range guide; only an observed facing supports a cone", async () => {
+test("frog sites anchor the native portrait on the ground without a beacon and keep the dashed reach guide", async () => {
   const requests = [];
   const overlay = new MapLootOverlay({ iconLoader(url, ready) {
     requests.push(url);
@@ -37,6 +37,11 @@ test("frog sites show the original inventory portrait and a dashed range guide; 
   assert.equal(overlay.resources.capKinds.getX(0), 4);
   assert.equal(overlay.resources.cap.material.uniforms.hasFrogIcon.value, true);
   assert.equal(overlay.resources.cap.material.uniforms.hasZombieIcon.value, false);
+  assert.equal(overlay.resources.beam.count, 0);
+  assert.equal(overlay.resources.beamXray.count, 0);
+  close(positionAt(overlay.resources.capPositions), [0, .12, 0]);
+  overlay.setSelected(site.id);
+  assert.equal(overlay.selectionResources.points.geometry.drawRange.count, 1);
   const source = JSON.parse(await readFile(new URL("../src/map-markers/gloom-frog-source.json", import.meta.url)));
   const bytes = await readFile(new URL(MAP_LOOT_FROG_ICON_URL));
   assert.equal(createHash("sha256").update(bytes).digest("hex"), source.previewSha256);
@@ -45,17 +50,37 @@ test("frog sites show the original inventory portrait and a dashed range guide; 
   assert.equal(source.fields.leapAwayDistance, FROG_LOCK.fleeDistance);
   const points = overlay.frogRings.geometry.getAttribute("position");
   for (let i = 0; i < points.count; i++) close([Math.hypot(points.getX(i), points.getZ(i)), points.getY(i)], [18, .16]);
-  const cone = frogRangeSegments(true);
-  for (let i = 0; i < cone.length; i += 3) {
-    const r = Math.hypot(cone[i], cone[i + 1], cone[i + 2]);
-    assert.ok(Math.min(Math.abs(r - 10), Math.abs(r - 18)) < 1e-4);
-    close([Math.acos(cone[i + 2] / r) * 180 / Math.PI], [14]);
-  }
   overlay.setContext({ activeSegment: 4 });
   assert.equal(overlay.frogRings.geometry.drawRange.count, 0);
   overlay.setContext({ activeSegment: 3 });
   assert.equal(overlay.frogRings.geometry.drawRange.count, points.count);
+  const crate = marker({segment: 3, pos: [111, 202, 303]});
+  overlay.setData([site, crate]).setSelected(crate.id);
+  assert.equal(overlay.resources.beam.count, 1);
+  assert.equal(overlay.selectionResources.points.geometry.drawRange.count, 2);
+  close(new THREE.Vector3().setFromMatrixPosition(matrixAt(overlay.resources.beam)).toArray(), [10, .12, 0]);
+  close(positionAt(overlay.resources.capColors, 1), positionAt(overlay.resources.tint, 0));
   overlay.dispose();
+});
+
+test("live frog guides are horizontal sectors between native flee and reach distances, narrowed by pitch", () => {
+  for (const pitch of [0, 10]) {
+    const forward = Math.cos(THREE.MathUtils.degToRad(pitch));
+    const points = frogRangeSegments(true, forward);
+    const angles = [], radii = [];
+    for (let i = 0; i < points.length; i += 3) {
+      const [x, y, z] = points.subarray(i, i + 3);
+      assert.equal(y, 0);
+      const r = Math.hypot(x, z);
+      if (r < 10 - .0001) { assert.equal(x, 0, "near field is just a facing guide"); continue; }
+      radii.push(r);
+      angles.push(Math.abs(Math.atan2(x, z)));
+      assert.ok(Math.min(Math.abs(r - 10), Math.abs(r - 18)) < .0001);
+    }
+    close([Math.min(...radii), Math.max(...radii), Math.max(...angles)],
+      [10, 18, Math.acos(Math.cos(THREE.MathUtils.degToRad(14)) / forward)]);
+  }
+  assert.equal(frogRangeSegments(true, Math.cos(THREE.MathUtils.degToRad(15))).length, 0);
 });
 
 test("anchors follow real Unity coordinates, one Z mirror and height scaling; beams stay finite", () => {

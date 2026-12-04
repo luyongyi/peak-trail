@@ -887,6 +887,26 @@ test("source effect adaptation never guesses across build, name or shader mismat
   }
 });
 
+test("3.1 spore hazard meshes use the game albedo while ordinary mushroom stems retain their material", () => {
+  const { batchStaticMeshes } = compile();
+  for (const name of ["M_SporeShroomExplo", "M_SporeShroomPoison", "M_SporeShroomPoison_Ivy", "M_SporeShroomSpores", "M_MushroomBase"]) {
+    const shader = "W/Peak_Standard";
+    const { scene, material, geometry } = effectFixture(name, shader);
+    const root = batchStaticMeshes(scene, "26542162");
+    if (name === "M_MushroomBase") {
+      assert.equal(material.userData.peakSourceEffect, undefined);
+    } else {
+      assert.equal(material.userData.peakSourceEffect?.kind, "hazard");
+      assert.deepEqual(material.color.toArray(), getSourceEffectMaterial("26542162", name, shader).baseColor);
+      assert.equal(material.transparent, false);
+      assert.equal(material.depthWrite, true);
+    }
+    geometry.dispose();
+    material.dispose();
+    root.children.forEach(mesh => mesh.dispose());
+  }
+});
+
 test("swamp depth hook survives affine batching and cannot share ordinary water's shader program", () => {
   const sourceScene = new THREE.Group();
   const materials = ["M_Water_swamp", "M_Water_forest"].map(name => {

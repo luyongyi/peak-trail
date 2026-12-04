@@ -218,14 +218,18 @@ function nearly(actual, expected, tolerance = 1e-6) {
   actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= tolerance, `${value} != ${expected[i]} at ${i}`));
 }
 
-test("grounded frog uses a solid native targeting cone rotated in Unity space and expires between snapshots", () => {
+test("grounded frog keeps its actual yaw, flat attack band and native badge until its observation expires", () => {
   const { renderer } = createHarness();
   const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 3);
+  const tilted = new THREE.Quaternion().setFromEuler(new THREE.Euler(.14, Math.PI / 3, .49, "YXZ"));
+  const upright = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
   const frog = { objectId: "frog:10125", kind: "frog", source: "photon-observed-frog", activity: "grounded",
     positionTime: 1000, pos: [17, 22, 35], rot: rotation.toArray() };
   renderer.setData(traceFixture([], [
     { t: 1.1, type: "world_snapshot", scope: "frog", complete: true, objects: [frog] },
     { t: 2.9, type: "world_snapshot", scope: "frog", complete: true, objects: [frog] },
+    { t: 4, type: "world_snapshot", scope: "frog", complete: true, objects: [{...frog, rot: tilted.toArray(), positionTime: 4000}] },
+    { t: 4.2, type: "world_snapshot", scope: "frog", complete: true, objects: [{...frog, rot: upright.toArray(), positionTime: 4200}] },
   ]), null, new THREE.Vector3(10, 20, 30));
   const worldRoot = new THREE.Group();
   worldRoot.scale.z = -1;
@@ -246,6 +250,15 @@ test("grounded frog uses a solid native targeting cone rotated in Unity space an
   assert.equal(renderer.entries.size, 1);
   renderer.update(3);
   assert.equal(renderer.entries.size, 0);
+  renderer.update(4);
+  const guide = renderer.entries.get(frog.objectId).group.children[0];
+  const points = guide.geometry.getAttribute("position");
+  for (let i = 0; i < points.count; i++)
+    assert.ok(Math.abs(guide.localToWorld(new THREE.Vector3().fromBufferAttribute(points, i)).y - 2) < 1e-5);
+  nearly(guide.localToWorld(new THREE.Vector3(0, 0, 18)).toArray(), expected.toArray());
+  renderer.update(4.2);
+  assert.equal(guide.geometry.drawRange.count, 0, "a frog pointing straight up has no attack band at its height");
+  assert.equal(guide.parent.visible, true, "its observed location and portrait still exist");
   renderer.update(1.15);
   assert.equal(renderer.entries.size, 1);
   renderer.dispose();

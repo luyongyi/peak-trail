@@ -20,16 +20,45 @@ const EFFECTS = {
   ClearAllStatus: ["清除状态", "Clear conditions"], PreventPoisonHealing: ["阻止中毒恢复", "Poison healing blocked"], AddBonusStamina: ["补充额外体力", "Bonus stamina"],
   DrowsyOverTime: ["持续昏睡", "Drowsiness over time"], AdjustStatusOverTime: ["持续状态调整", "Status adjustment over time"], Sunscreen: ["防晒", "Sunscreen"],
   BingBongShield: ["Bing Bong 护盾", "Bing Bong shield"], ZombieBite: ["僵尸咬伤", "Zombie bite"], Invincibility: ["无敌", "Invincibility"], LowGravity: ["低重力", "Low gravity"],
-  Blind: ["失明", "Blindness"], Numb: ["麻木", "Numbness"], ClimbingChalk: ["攀爬镁粉", "Climbing chalk"], NoHunger: ["免饥饿", "No hunger"], HealAll: ["全体治疗", "Heal everyone"],
+  Blind: ["失明", "Blindness"], Numb: ["麻木", "Numbness"], ClimbingChalk: ["攀爬镁粉", "Climbing chalk"], NoHunger: ["免饥饿", "No hunger"], HealAll: ["综合治疗", "Heal conditions"],
   DoubleJumpAmulet: ["二段跳护符", "Double jump amulet"], RadiateInfiniteStam: ["无限体力光环", "Infinite stamina aura"], MassSuperJump: ["群体超级跳跃", "Group super jump"],
 };
 
 export function effectPresentation(type) {
-  return EFFECTS[type] ? tr(...EFFECTS[type]) : String(type || tr("未知效果", "Unknown effect"));
+  return Object.hasOwn(EFFECTS, type) ? tr(...EFFECTS[type]) : String(type || tr("未知效果", "Unknown effect"));
+}
+
+// PEAK 3.1 serializes both enums by index, in the declaration order above.
+const conditionTypes = Object.keys(CONDITIONS);
+const effectTypes = Object.keys(EFFECTS);
+export function navigationPlayerStatus(record) {
+  const levels = record.statusLevels;
+  const levelsReady = Array.isArray(levels) && levels.length === conditionTypes.length
+    && levels.every(value => number(value) !== null && value <= 2);
+  const petrify = Number.isInteger(record.petrifyAmount) && record.petrifyAmount >= 0 && record.petrifyAmount <= 100
+    ? record.petrifyAmount / 100 : null;
+  const ids = record.afflictionTypeIds;
+  const effectsReady = Array.isArray(ids) && ids.length <= effectTypes.length
+    && ids.every(id => Number.isInteger(id) && id >= 0 && id < effectTypes.length);
+  if (!levelsReady && petrify === null && !effectsReady) return null;
+  const values = [];
+  let sum = 0;
+  for (const [id, type] of conditionTypes.entries()) {
+    const staminaBlock = levelsReady ? levels[id] : 0;
+    const extraStaminaBlock = type === "Petrify" ? petrify ?? 0 : 0;
+    sum += staminaBlock;
+    if (staminaBlock || extraStaminaBlock) {
+      values.push({ id, type, amount: Math.max(staminaBlock, extraStaminaBlock), staminaBlock, extraStaminaBlock });
+    }
+  }
+  return { captured: true, ready: levelsReady || petrify !== null, complete: levelsReady,
+    statusSum: levelsReady ? sum : null, baseMaxStamina: 1, maxStamina: levelsReady ? Math.max(0, 1 - sum) : null,
+    baseMaxExtraStamina: 1, maxExtraStamina: petrify === null ? null : 1 - petrify, values,
+    effectsReady, effects: effectsReady ? [...new Set(ids)].map(typeId => ({ typeId, type: effectTypes[typeId] })) : [] };
 }
 
 export function conditionPresentation(type) {
-  const [zh, color, en] = CONDITIONS[type] || [String(type || tr("未知状态", "Unknown condition")), "#a7b4b6", String(type || tr("未知状态", "Unknown condition"))];
+  const [zh, color, en] = Object.hasOwn(CONDITIONS, type) ? CONDITIONS[type] : [String(type || tr("未知状态", "Unknown condition")), "#a7b4b6", String(type || tr("未知状态", "Unknown condition"))];
   return { label: tr(zh, en), color };
 }
 

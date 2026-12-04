@@ -243,11 +243,16 @@ function addSampleHud(record, hud) {
   if (hud.heldItemPrefab === "") record.heldItemName = "";
   else if (typeof hud.heldItemPrefab === "string" && Object.hasOwn(GAME_ITEM_KEYS, hud.heldItemPrefab))
     record.item = { prefabName: hud.heldItemPrefab };
-  // The native RPC supplies condition levels, but does not by itself establish
-  // how much normal or bonus stamina each condition blocks.
   if (Array.isArray(hud.statusLevels) && hud.statusLevels.length === HUD_CONDITIONS.length
-      && hud.statusLevels.every(n => finite(n, 2) && n >= 0))
+      && hud.statusLevels.every(n => finite(n, 2) && n >= 0)) {
+    record.statusLevels = hud.statusLevels;
     record.conditions = HUD_CONDITIONS.filter((_, i) => hud.statusLevels[i] > 0);
+  }
+  if (count(hud.petrifyAmount, 100)) record.petrifyAmount = hud.petrifyAmount;
+  if (Array.isArray(hud.afflictionTypeIds) && hud.afflictionTypeIds.length <= 26
+      && hud.afflictionTypeIds.every(id => count(id, 25))) {
+    record.afflictionTypeIds = [...new Set(hud.afflictionTypeIds)];
+  }
 }
 
 function liveAppearance(value) {

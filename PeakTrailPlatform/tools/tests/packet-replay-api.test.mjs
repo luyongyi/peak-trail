@@ -625,7 +625,8 @@ test("latest movement is public only for a bound player, same scene and a recent
 
 test("verified v4 samples expose historical stamina, held prefab, movement and complete observed conditions", async () => {
   const hud = { stamina01: 0, extraStamina01: .25, motionFlags: 66, heldItemPrefab: "Airplane Food",
-    statusLevels: [0, .2, ...Array(13).fill(0)], hidden: API_KEY };
+    statusLevels: [0, .2, 0, 0, 0, 0, 0, .1, .2, 0, 0, 0, 0, 0, 0],
+    afflictionTypeIds: [15, 20], petrifyAmount: 35, hidden: API_KEY };
   const base = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", positionAuthority: "photon-character-hip",
     navigationProjectionVersion: 4, players: [{ ...LIVE.players[0], actorNumber: 1 }],
     records: [{ ...LIVE.records[1], activeSegment: 1, playerHud: hud }] };
@@ -636,24 +637,30 @@ test("verified v4 samples expose historical stamina, held prefab, movement and c
     await f.login();
     const dto = await read(), record = dto.records[0].record;
     assert.equal(record.movement, "rope"); assert.equal(record.stamina01, 0); assert.equal(record.extraStamina01, .25);
-    assert.deepEqual(record.item, { prefabName: "Airplane Food" }); assert.deepEqual(record.conditions, ["Hunger"]);
+    assert.deepEqual(record.item, { prefabName: "Airplane Food" }); assert.deepEqual(record.conditions, ["Hunger", "Weight", "Hot"]);
     assert.ok(!JSON.stringify(dto).includes(API_KEY));
     const trace = createLiveTrace(dto.manifest); appendLiveRecord(trace, record);
     const at = t => tracePlayerStateAtTime(trace, "p1", t);
     assert.equal(at(.19).movement, null); assert.equal(at(.21).movement, "rope");
-    assert.equal(at(.21).telemetry.item.prefabName, "Airplane Food"); assert.deepEqual(at(.21).navigationConditions, ["Hunger"]);
+    const observed = at(.21);
+    assert.equal(observed.telemetry.item.prefabName, "Airplane Food"); assert.deepEqual(observed.navigationConditions, record.conditions);
+    assert.deepEqual(observed.status.values.map(value => value.type), ["Hunger", "Weight", "Hot", "Petrify"]);
+    assert.equal(observed.status.maxStamina, .5); assert.equal(observed.status.maxExtraStamina, .65);
+    assert.deepEqual(observed.status.effects.map(effect => effect.type), ["ZombieBite", "ClimbingChalk"]);
     assert.equal(at(1.701).movement, null); assert.equal(at(1.701).telemetry, null);
+    assert.equal(at(1.701).status, null);
     for (const patch of [{ gameBuildId: "26155610" }, { navigationProjectionVersion: 3 }, { positionAuthority: "unknown" },
       { records: [{ ...base.records[0], playerId: "p2" }] }]) {
       live = { ...base, ...patch };
       assert.equal((await read()).records[0].record.navigationPose, undefined);
     }
-    live = { ...base, records: [{ ...base.records[0], playerHud: { stamina01: 4, motionFlags: -1, heldItemPrefab: API_KEY, statusLevels: [1] } }] };
+    live = { ...base, records: [{ ...base.records[0], playerHud: { stamina01: 4, motionFlags: -1, heldItemPrefab: API_KEY, statusLevels: [1], afflictionTypeIds: [26], petrifyAmount: 101 } }] };
     const invalid = (await read()).records[0].record;
-    for (const field of ["movement", "conditions", "item", "stamina01"]) assert.equal(invalid[field], undefined);
-    live.records[0].playerHud = { heldItemPrefab: "", statusLevels: Array(15).fill(0) };
+    for (const field of ["movement", "conditions", "statusLevels", "item", "stamina01", "afflictionTypeIds", "petrifyAmount"]) assert.equal(invalid[field], undefined);
+    live.records[0].playerHud = { heldItemPrefab: "", statusLevels: Array(15).fill(0), afflictionTypeIds: [], petrifyAmount: 0 };
     const empty = (await read()).records[0].record;
     assert.equal(empty.heldItemName, ""); assert.deepEqual(empty.conditions, []);
+    assert.deepEqual(empty.afflictionTypeIds, []); assert.equal(empty.petrifyAmount, 0);
   } finally { await f.close(); }
 });
 

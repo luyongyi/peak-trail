@@ -60,6 +60,10 @@ test("fullscreen HUD shows measured altitude and clears missing, stale or unfoll
     assert.equal(slots.children.length, 4);
     assert.ok(slots.children[1].classList.contains("is-selected"));
     assert.match(slots.children[1].title, /×2/);
+    updatePlayerHud(root, "A", { navigationConditions: ["Injury", "Weight", "Hot"],
+      status: { ready: false, effectsReady: true, effects: [{ type: "ZombieBite" }, { type: "ClimbingChalk" }] } }, null);
+    assert.match(summary.textContent, /受伤 · 负重 · 炎热 · 僵尸咬伤 · 攀爬镁粉/);
+    assert.doesNotMatch(summary.textContent, /\+\d/);
     setLocale("en");
     updatePlayerHud(root, "B", { sample: { pos: [1, -4.2, 2] }, life: "unknown" }, null);
     assert.equal(name.textContent, "B"); assert.equal(altitude.textContent, "Altitude -4 m");

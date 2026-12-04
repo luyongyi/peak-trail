@@ -1,6 +1,6 @@
 import { normalizeRoute } from "./map-route.js";
 import { normalizeWorldRecord, buildWorldTimeline } from "./world-timeline.js";
-import { normalizePlayerStatus } from "./player-conditions.js";
+import { navigationPlayerStatus, normalizePlayerStatus } from "./player-conditions.js";
 import { sha256Hex } from "./sha256.js";
 import { normalizeMapWater } from "./map-water.js";
 import { normalizeMapEnclosures, enclosureGeometryReference } from "./map-enclosures.js";
@@ -505,10 +505,11 @@ function readTelemetry(record) {
     captured,
     item: item.value,
     itemCaptured: item.captured,
-    stamina,
+    // CharacterSyncer sends stamina as a fraction of full capacity, even when injured.
+    stamina: stamina ?? (record.navigationPose === true ? stamina01 : null),
     maxStamina,
     stamina01,
-    extraStamina,
+    extraStamina: extraStamina ?? (record.navigationPose === true ? extraStamina01 : null),
     maxExtraStamina,
     extraStamina01,
     totalStamina,
@@ -518,6 +519,13 @@ function readTelemetry(record) {
     ready,
     authority: record.authority ? String(record.authority) : null,
   };
+}
+
+function navigationPoseFields(record) {
+  if (record.navigationPose !== true) return {};
+  return { navigationPose: true, movement: record.movement ?? null,
+    conditions: Array.isArray(record.conditions) ? record.conditions.filter(type => typeof type === "string") : null,
+    navigationStatus: navigationPlayerStatus(record) };
 }
 
 function normalizeInventory(record) {
@@ -752,6 +760,7 @@ async function loadSingleTrace(bundle, manifestMatch, streamFiles, parsedStreams
             hasPositionSegments ? null : recordedSegment,
           ),
           telemetry,
+          ...navigationPoseFields(record),
         });
         if (telemetry.captured) telemetrySamples += 1;
         if (telemetry.itemCaptured) itemSamples += 1;
@@ -1340,8 +1349,7 @@ export function appendLiveRecord(trace, record) {
       yaw: asFiniteNumber(record.yaw ?? record.rotationY, 0),
       segment: null, activeSegment: asActiveSegment(record.activeSegment, null),
       telemetry,
-      ...(record.navigationPose === true ? { navigationPose: true, movement: record.movement ?? null,
-        conditions: Array.isArray(record.conditions) ? record.conditions : null } : {}),
+      ...navigationPoseFields(record),
     });
     trace.sampleCount += 1;
     trace.telemetry.sampleCount += 1;
@@ -1451,6 +1459,8 @@ export function tracePlayerStateAtTime(trace, playerId, seconds) {
   const appearanceEntry = latestAtTime(trace?.appearanceTracks?.get(playerId) || [], seconds);
   const statusEntry = latestAtTime(trace?.statusTracks?.get(playerId) || [], seconds);
   const poseFresh = sample?.navigationPose === true && seconds - sample.t <= 1.5;
+  const poseStatus = poseFresh && sample.navigationStatus && (!statusEntry || sample.t >= statusEntry.t)
+    ? sample.navigationStatus : null;
   const sampleTelemetry = !sample?.navigationPose || poseFresh ? sample?.telemetry : null;
   const telemetry = { ...(sampleTelemetry || {}) };
   const vitalityKeys = [
@@ -1514,8 +1524,8 @@ export function tracePlayerStateAtTime(trace, playerId, seconds) {
     telemetry: Object.keys(telemetry).length ? telemetry : null,
     inventory,
     appearance: appearanceEntry?.appearance || null,
-    status: statusEntry?.status || null,
-    statusTime: statusEntry?.t ?? null,
+    status: poseStatus || statusEntry?.status || null,
+    statusTime: poseStatus ? sample.t : statusEntry?.t ?? null,
     life,
     telemetryTime,
     inventoryTime: inventoryEntry?.t ?? null,

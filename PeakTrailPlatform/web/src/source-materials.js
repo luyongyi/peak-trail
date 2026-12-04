@@ -84,6 +84,10 @@ const registries = new Map([
     'M_Void Water': effects26134529['M_Void Water'],
     AntiSphere: effects26134529.AntiSphere,
     AntiSphereInterior: effects26134529.AntiSphereInterior,
+    M_SporeShroomExplo: effects26134529.M_SporeShroomExplo,
+    M_SporeShroomPoison: effects26134529.M_SporeShroomPoison,
+    M_SporeShroomPoison_Ivy: effects26134529.M_SporeShroomPoison_Ivy,
+    M_SporeShroomSpores: effects26134529.M_SporeShroomSpores,
   }],
 ]);
 

@@ -278,6 +278,7 @@ export class MapLootOverlay {
     const height = Math.min(MAP_LOOT_MAX_BEAM_HEIGHT, lootTypeStyle(marker.type, marker.category, marker.color).beamHeight);
     positions.setXYZ(0, cap.getX(index), cap.getY(index) - height, cap.getZ(index));
     positions.setXYZ(1, cap.getX(index), cap.getY(index), cap.getZ(index));
+    points.geometry.setDrawRange(0, height > 0 ? 2 : 1);
     positions.needsUpdate = true;
     points.visible = true;
     return this;
@@ -309,15 +310,19 @@ export class MapLootOverlay {
     this.ensureCapacity(visible.length);
     const resources = this.resources;
     const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion(), center = new THREE.Vector3(), scale = new THREE.Vector3(), color = new THREE.Color();
+    let beamCount = 0;
     visible.forEach((marker, index) => {
       const style = lootTypeStyle(marker.type, marker.category, marker.color);
       const height = Math.min(MAP_LOOT_MAX_BEAM_HEIGHT, style.beamHeight);
       center.set(marker.pos[0] - origin[0], (marker.pos[1] - origin[1]) * heightScale + 0.12, marker.pos[2] - origin[2]);
       color.set(style.color);
-      scale.set(style.beamWidth / 2, height, 1);
-      matrix.compose(center, rotation, scale);
-      resources.beam.setMatrixAt(index, matrix);
-      resources.tint.setXYZ(index, color.r, color.g, color.b);
+      if (height > 0) {
+        scale.set(style.beamWidth / 2, height, 1);
+        matrix.compose(center, rotation, scale);
+        resources.beam.setMatrixAt(beamCount, matrix);
+        resources.tint.setXYZ(beamCount, color.r, color.g, color.b);
+        beamCount++;
+      }
       scale.setScalar(marker.category === "animal" ? 1.1 : style.kind === "chest" ? 1 : 0.7);
       matrix.compose(center, rotation, scale);
       resources.ring.setMatrixAt(index, matrix);
@@ -326,7 +331,8 @@ export class MapLootOverlay {
       resources.capColors.setXYZ(index, color.r, color.g, color.b);
       resources.capKinds.setX(index, style.kind === "frog" ? 4 : style.kind === "zombie" ? 3 : style.kind === "animal" ? 2 : style.kind === "chest" ? 1 : 0);
     });
-    resources.beam.count = resources.beamXray.count = resources.ring.count = resources.ringXray.count = visible.length;
+    resources.beam.count = resources.beamXray.count = beamCount;
+    resources.ring.count = resources.ringXray.count = visible.length;
     resources.beam.instanceMatrix.needsUpdate = resources.ring.instanceMatrix.needsUpdate = true;
     resources.ringXray.instanceColor = resources.ring.instanceColor;
     resources.ring.instanceColor.needsUpdate = true;

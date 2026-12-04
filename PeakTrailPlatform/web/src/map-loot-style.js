@@ -23,7 +23,7 @@ export const LOOT_TYPE_STYLES = Object.freeze({
   animal: Object.freeze({ color: "#f2ba91", beamHeight: 12, beamWidth: 1.6, kind: "animal" }),
   animal_capybara: Object.freeze({ color: "#f2ba91", beamHeight: 12, beamWidth: 1.6, kind: "animal" }),
   animal_mushroom_zombie: Object.freeze({ color: "#ed7169", beamHeight: 9, beamWidth: 1.4, kind: "zombie" }),
-  animal_gloom_frog: Object.freeze({ color: "#a7d77b", beamHeight: 5, beamWidth: 1.1, kind: "frog" }),
+  animal_gloom_frog: Object.freeze({ color: "#a7d77b", beamHeight: 0, beamWidth: 0, kind: "frog" }),
 });
 
 const CHEST_COLORS = ["#efbc62", "#a8a0ef", "#ee9a82", "#8ccddd", "#b3cf85"];

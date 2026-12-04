@@ -291,21 +291,34 @@ function updateVital(row, playerState, role) {
   }
 }
 
+function visibleConditions(player) {
+  const values = player.status?.ready ? player.status.values.filter(
+    value => value.amount > 0 || value.staminaBlock > 0 || value.extraStaminaBlock > 0) : [];
+  if (player.status?.complete || !Array.isArray(player.navigationConditions)) return values;
+  const known = new Set(values.map(value => value.type));
+  return [...values, ...player.navigationConditions.filter(type => !known.has(type)).map(type => ({ type }))];
+}
+
 function updateConditions(row, playerState) {
   const status = playerState.status;
   const life = row.querySelector('[data-role="condition-life"]');
   life.textContent = { dead: tr("已死亡", "Dead"), alive: tr("存活", "Alive"), absent: tr("已离开", "Left"), unknown: tr("生死未记录", "Life status not recorded") }[playerState.life || "unknown"];
-  row.querySelector('[data-role="condition-note"]').textContent = conditionSummary(status);
+  row.querySelector('[data-role="condition-note"]').textContent = !status?.ready && Array.isArray(playerState.navigationConditions)
+    ? playerState.navigationConditions.length ? tr("已记录状态种类", "Recorded conditions") : tr("无状态占用", "No active conditions")
+    : conditionSummary(status);
   const list = row.querySelector('[data-role="condition-list"]');
-  const values = status?.ready === true ? status.values.filter((value) => value.amount > 0 || value.staminaBlock > 0 || value.extraStaminaBlock > 0) : [];
+  const values = visibleConditions(playerState);
   const key = getLocale() + JSON.stringify(values);
   if (list.dataset.key !== key) {
     list.dataset.key = key; list.replaceChildren();
     for (const value of values) {
       const info = conditionPresentation(value.type);
       const chip = element("span", "condition-chip"); chip.style.setProperty("--condition-color", info.color);
-      chip.append(element("i"), element("strong", null, info.label), element("span", null, `${Math.round(value.amount * 100)}%`));
-      chip.title = tr(`${value.type} · 普通体力占用 ${(value.staminaBlock * 100).toFixed(1)}% · 额外体力占用 ${(value.extraStaminaBlock * 100).toFixed(1)}%`, `${value.type} · Stamina blocked ${(value.staminaBlock * 100).toFixed(1)}% · Extra stamina blocked ${(value.extraStaminaBlock * 100).toFixed(1)}%`);
+      chip.append(element("i"), element("strong", null, info.label));
+      if (Number.isFinite(value.amount)) {
+        chip.append(element("span", null, `${Math.round(value.amount * 100)}%`));
+        chip.title = tr(`${value.type} · 普通体力占用 ${(value.staminaBlock * 100).toFixed(1)}% · 额外体力占用 ${(value.extraStaminaBlock * 100).toFixed(1)}%`, `${value.type} · Stamina blocked ${(value.staminaBlock * 100).toFixed(1)}% · Extra stamina blocked ${(value.extraStaminaBlock * 100).toFixed(1)}%`);
+      }
       list.append(chip);
     }
   }
@@ -500,15 +513,17 @@ export function updatePlayerHud(root, name, player, pack, movement = null) {
   const { ratio } = staminaLayout(player.telemetry, player.status);
   updateStaminaHud(root.querySelector(".game-stamina"), player.telemetry, player.status, pack);
   const slots = hudItems(player, pack);
-  const values = player.status?.ready === true ? player.status.values.filter(s => s.amount > 0 || s.staminaBlock > 0 || s.extraStaminaBlock > 0)
-    : (player.navigationConditions || []).map(type => ({ type }));
+  const values = visibleConditions(player);
   const labels = [];
   if (player.life === "dead") labels.push(tr("已死亡", "Dead"));
   else if (Object.hasOwn(HUD_MOVEMENT, movement)) labels.push(tr(...HUD_MOVEMENT[movement]));
   if (values.length) {
-    labels.push(...values.slice(0, 2).map(s => conditionPresentation(s.type).label));
-    if (values.length > 2) labels.push(`+${values.length - 2}`);
+    labels.push(...values.map(s => conditionPresentation(s.type).label));
   } else if (player.status?.complete || Array.isArray(player.navigationConditions)) labels.push(tr("无状态占用", "No active conditions"));
+  if (player.status?.effectsReady) {
+    const effectTypes = new Set(player.status.effects.map(effect => effect.type));
+    for (const type of effectTypes) labels.push(effectPresentation(type));
+  }
   if (!slots.length && ratio === null && !player.status?.ready && !player.navigationConditions) {
     labels.push(labels.length ? tr("物品、体力未记录", "Inventory and stamina not recorded")
       : tr("物品和状态未记录", "Inventory and status not recorded"));

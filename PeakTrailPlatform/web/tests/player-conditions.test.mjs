@@ -51,6 +51,29 @@ test("legacy limits remain visible without inventing affliction types or healthy
   assert.equal(appearanceFormPresentation({ captured: true, ready: true }).known, false);
 });
 
+test("navigation imports keep independent snapshots, absolute stamina, and effect clears across seeks", async () => {
+  const pose = { type: "sample", playerId: "qa", pos: [1, 0, 0], navigationPose: true, stamina01: .4, extraStamina01: .25 };
+  const levels = Array(15).fill(0);
+  levels[0] = .125; levels[7] = .125; levels[8] = .25;
+  const data = await trace([{ ...pose, t: 1000, statusLevels: levels },
+    { ...pose, t: 2000, petrifyAmount: 50, afflictionTypeIds: [1, 13] },
+    { ...pose, t: 3000, statusLevels: Array(15).fill(0), afflictionTypeIds: [], petrifyAmount: 0 }]);
+  const at = t => tracePlayerStateAtTime(data, "qa", t);
+  const cleared = at(3);
+  assert.equal(cleared.status.effectsReady, true); assert.deepEqual(cleared.status.effects, []);
+  assert.equal(cleared.status.maxStamina, 1); assert.equal(cleared.status.maxExtraStamina, 1);
+  const partial = at(2);
+  assert.equal(partial.status.complete, false); assert.equal(partial.status.maxStamina, null);
+  assert.deepEqual(partial.status.effects.map(effect => effect.type), ["InfiniteStamina", "Sunscreen"]);
+  const bonus = staminaLayout(partial.telemetry, partial.status, true);
+  assert.equal(bonus.capacity, .5); assert.equal(bonus.ratio, .25);
+  assert.deepEqual(bonus.blocks.map(block => block.type), ["Petrify"]);
+  const earlier = at(1), normal = staminaLayout(earlier.telemetry, earlier.status);
+  assert.equal(earlier.status.effectsReady, false); assert.equal(earlier.status.maxExtraStamina, null);
+  assert.equal(normal.capacity, .5); assert.equal(normal.ratio, .4);
+  assert.deepEqual(normal.blocks.map(block => block.type), ["Injury", "Weight", "Hot"]);
+});
+
 test("capacity unknown can retain observed current stamina but cannot manufacture a full cap", () => {
   const layout = staminaLayout({ ready: true, capacityReady: false, baseMaxStamina: 1, stamina: .4, maxStamina: 1 }, null);
   assert.equal(layout.ratio, .4); assert.equal(layout.capacity, null); assert.equal(layout.capText, "上限未知");

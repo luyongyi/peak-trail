@@ -205,15 +205,14 @@ export class WorldRenderer {
       };
       group.add(volume); entry.fogMaterial = material;
     } else if (object.kind === 'frog') {
-      // The scene root reflects Unity Z after the local cone is rotated by
-      // the observed quaternion. Lengths in this mesh are native metres.
+      // The attack band is drawn in the horizontal plane through the frog.
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(frogRangeSegments(true), 3));
-      // Swamp reeds and mist often cover the whole cone. Keep a muted
-      // silhouette through them, with the unobstructed portion brighter.
+      entry.frogRange = { geometry, horizontalForward: 1, forward: new THREE.Vector3() };
+      // Reeds often obscure the outline. Keep only a faint trace behind them.
       for (const occluded of [true, false]) {
         const material = new THREE.LineBasicMaterial({ color: 0xff886b, transparent: true,
-          opacity: occluded ? 0.55 : 0.95, depthTest: !occluded, depthWrite: false, toneMapped: false });
+          opacity: occluded ? 0.3 : 0.9, depthTest: !occluded, depthWrite: false, toneMapped: false });
         const outline = new THREE.LineSegments(geometry, material);
         outline.renderOrder = occluded ? 60 : 61;
         group.add(outline);
@@ -290,7 +289,19 @@ export class WorldRenderer {
       } else if (object.kind === 'fog_safe_zone') {
         entry.group.scale.setScalar(object.radius ?? 0);
       } else if (object.kind === 'frog') {
-        entry.group.scale.setScalar(1);
+        const range = entry.frogRange;
+        const forward = range.forward.set(0, 0, 1).applyQuaternion(entry.group.quaternion);
+        entry.group.rotation.set(0, Math.atan2(forward.x, forward.z), 0);
+        const horizontal = Math.hypot(forward.x, forward.z);
+        if (Math.abs(horizontal - range.horizontalForward) > 1e-6) {
+          const points = frogRangeSegments(true, horizontal);
+          const position = range.geometry.getAttribute('position');
+          position.array.set(points);
+          position.needsUpdate = true;
+          range.geometry.setDrawRange(0, points.length / 3);
+          range.geometry.computeBoundingSphere();
+          range.horizontalForward = horizontal;
+        }
       } else entry.group.scale.fromArray(object.scale);
       const distance = entry.warning ? ` · ${Math.round(entry.warning.distance)}m` : '';
       const name = ['item', 'placed_object', 'frog'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
@@ -302,7 +313,7 @@ export class WorldRenderer {
       entry.label.dataset.state = observedZombie ? object.state || 'unknown' : '';
       entry.label.dataset.kind = object.kind;
       entry.label.title = `${object.prefabName} · ${object.activity} · ${object.source}${entry.asset.modelUrl ? '' : ' · 图标/范围示意'}`;
-      if (object.kind === 'frog') entry.label.title = tr('落地青蛙 · 实线为朝向锁敌区', 'Grounded frog · solid outline shows its targeting cone');
+      if (object.kind === 'frog') entry.label.title = tr('落地青蛙 · 虚线指向前方，扇形为同高度锁敌区', 'Grounded frog · dashes show facing, sector shows its same-height targeting range');
       if (object.authority === 'map-baseline') entry.label.title = '';
     }
     for (const [id, entry] of this.entries) {
