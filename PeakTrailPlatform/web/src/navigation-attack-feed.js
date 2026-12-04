@@ -50,9 +50,22 @@ export function createNavigationAttackFeed(panel) {
     const label = element("span", "navigation-attack-description");
     recipient.setAttribute("aria-hidden", "true");
     recipient.append(initial, head, name);
-    el.append(image("navigation-attack-animal", animal.portrait), action, recipient, label);
+    const portrait = image("navigation-attack-animal", animal.portrait);
+    let timer = null;
+    if (kind === "zombie") {
+      const attacker = element("span", "navigation-attack-source");
+      timer = element("span", "navigation-attack-timer");
+      timer.setAttribute("role", "timer");
+      timer.setAttribute("aria-live", "off");
+      timer.hidden = true;
+      attacker.append(portrait, timer);
+      el.append(attacker);
+    } else {
+      el.append(portrait);
+    }
+    el.append(action, recipient, label);
     feed.append(el);
-    return { el, action, head, initial, name, label, portraitUrl: null };
+    return { el, action, head, initial, name, label, timer, seconds: null, portraitUrl: null };
   }
 
   // Each update is a snapshot. Keep DOM identity for repeated telemetry and
@@ -81,6 +94,20 @@ export function createNavigationAttackFeed(panel) {
         row.action = teeth;
       }
       row.targetId = attack.targetId;
+      if (row.timer) {
+        const seconds = Number.isFinite(attack.remainingSeconds) && attack.remainingSeconds >= 0
+          ? Math.ceil(attack.remainingSeconds) : null;
+        const label = tr("距僵尸可被击倒的时间", "Time until the zombie is vulnerable to knockdown");
+        if (seconds !== row.seconds || row.timer.title !== label) {
+          row.seconds = seconds;
+          row.timer.hidden = seconds === null;
+          if (seconds === null) row.timer.textContent = "";
+          else if (seconds === 0) row.timer.textContent = tr("可击倒", "Vulnerable");
+          else row.timer.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+          row.timer.title = label;
+          row.timer.setAttribute("aria-label", seconds === 0 ? tr("僵尸现在可被击倒", "Zombie vulnerable to knockdown") : label);
+        }
+      }
       const name = attack.targetName || String(attack.targetId);
       const description = tr(`${action[1]}${name}`, `${action[2]} ${name}`);
       if (row.label.textContent !== description) row.label.textContent = description;

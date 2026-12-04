@@ -23,7 +23,11 @@ function observedAttack(object, time, participants) {
     kind = 'frog'; phase = 'pulling';
   } else return null;
   const player = participants?.find(p => p.id === object.targetPlayerId && !p.isCollector && !p.isSpectator);
-  return player ? { sourceId: object.objectId, kind, phase, targetId: player.id, targetName: player.nickname || player.id } : null;
+  if (!player) return null;
+  const attack = { sourceId: object.objectId, kind, phase, targetId: player.id, targetName: player.nickname || player.id };
+  if (kind === 'zombie' && Number.isFinite(object.fallEligibleAtMs))
+    attack.remainingSeconds = Math.max(0, Math.ceil((object.fallEligibleAtMs - time * 1000) / 1000));
+  return attack;
 }
 
 function zombieStatusLabel(object, attack) {

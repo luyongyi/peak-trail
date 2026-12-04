@@ -533,12 +533,19 @@ test("observed zombies expose only verified entity state and reach the world sna
     client.consume(value); assert.equal(frames.length, 1, "unchanged world is not appended twice");
     live = { ...live, zombies: [{ ...zombie, state: "active", activity: "chasing", stateEvidence: "photon-rpc" }] };
     client.consume(await read()); assert.equal(frames.at(-1).record.objects[0].state, "active");
-    const active = { ...live.zombies[0], targetPlayerId: "p1", targetObservedAtMs: 11800 };
+    const active = { ...live.zombies[0], targetPlayerId: "p1", targetObservedAtMs: 11800, fallEligibleAtMs: 130950 };
     const roster = [{ ...LIVE.players[0], actorNumber: 1, connected: true }, LIVE.players[1]];
     live = { ...live, players: roster, zombies: [active] };
     client.consume(await read());
     assert.equal(frames.at(-1).record.objects[0].targetPlayerId, "p1");
     assert.equal(frames.at(-1).record.objects[0].targetObservedAtMs, 11800);
+    assert.equal(frames.at(-1).record.objects[0].fallEligibleAtMs, 130950);
+    for (const badDeadline of [-1, "130950", 131100, null]) {
+      live.zombies = [{ ...active, fallEligibleAtMs: badDeadline }];
+      const [entity] = (await read()).live.zombies;
+      assert.equal(entity.fallEligibleAtMs, null);
+      assert.equal(entity.targetPlayerId, "p1");
+    }
     for (const patch of [{targetPlayerId: "p2"}, {targetPlayerId: "p9"}, {targetObservedAtMs: 10500},
       {targetObservedAtMs: 12500}, {targetPlayerId: null}, {state: "sleeping"}, {state: "dead"}]) {
       live.zombies = [{ ...active, ...patch }];

@@ -132,6 +132,33 @@ test("the zombie names its observed target, including after a switch or rewind",
   renderer.dispose();
 });
 
+test("zombie vulnerability uses one birth clock through retarget, rewind, late join and death", () => {
+  const { renderer } = createHarness();
+  const zombie = { kind: "zombie", objectId: "z17", source: "photon-observed-zombie", pos: null,
+    spawnTime: 8000, stateTime: 8000, state: "sleeping", activity: "sleeping", stateEvidence: "native-initial-state" };
+  const locks = { state: "active", activity: "chasing", stateEvidence: "photon-rpc", targetPlayerId: "p1", targetObservedAtMs: 20000 };
+  const snap = (t, fields) => ({ type: "world_snapshot", scope: "zombie", complete: true, t, objects: [{...zombie, ...fields}] });
+  const trace = traceFixture([], [snap(8, {}), snap(20, locks),
+    snap(25, {...locks, targetPlayerId: "p2", targetObservedAtMs: 25000}), snap(139, {state: "dead", activity: "dead"}),
+    snap(145, {...locks, spawnTime: 142000, targetObservedAtMs: 145000}),
+    snap(150, {...locks, spawnTime: 142000, targetObservedAtMs: 145000, fallEligibleAtMs: 231000}),
+    snap(152, {...locks, spawnTime: 142000, targetObservedAtMs: 145000, fallEligibleAtMs: null})]);
+  trace.participants = [{id: "p1"}, {id: "p2"}];
+  renderer.setData(trace, null, new THREE.Vector3());
+  const read = t => { renderer.update(t); return renderer.attackTargets.map(a => [a.targetId, a.remainingSeconds]); };
+  assert.deepEqual(read(9), []);
+  assert.deepEqual(read(20), [["p1", 108]]);
+  assert.deepEqual(read(25), [["p2", 103]]);
+  assert.deepEqual(read(127.1), [["p2", 1]]);
+  assert.deepEqual(read(129), [["p2", 0]], "expiry alone cannot remove the attack");
+  assert.deepEqual(read(139), []);
+  assert.deepEqual(read(145), [["p1", undefined]], "reused or cached births cannot adopt the previous countdown");
+  assert.deepEqual(read(151), [["p1", 80]], "a late viewer can use the collector's persistent deadline");
+  assert.deepEqual(read(152), [["p1", undefined]], "an explicit clock revocation retains the lock only");
+  assert.deepEqual(read(24), [["p1", 104]]);
+  renderer.dispose();
+});
+
 test("side alerts use recorded victims even outside the viewport and remove each attacker independently", () => {
   const { renderer } = createHarness();
   const frog = { kind: "frog_target", objectId: "tongue:frog:18", targetPlayerId: "p2",

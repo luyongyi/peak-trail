@@ -33,7 +33,7 @@ test("simultaneous animals use distinct action art, share a target and disappear
   assert.equal(root.children.length, 3);
   const [f, c, z] = root.children;
   assert.match(f.children[0].src, /gloom-frog\.png$/); assert.match(f.children[1].src, /tongue\.svg$/);
-  assert.match(z.children[0].src, /mushroom-zombie\.png$/); assert.match(z.children[1].src, /teeth\.svg$/);
+  assert.match(z.children[0].children[0].src, /mushroom-zombie\.png$/); assert.match(z.children[1].src, /teeth\.svg$/);
   assert.match(c.children[0].src, /condor-head\.png$/); assert.match(c.children[1].src, /wing\.png$/);
   feed.update([condor]); assert.deepEqual(root.children, [c]);
   feed.update([{ ...frog, phase: "grounded" }, { ...zombie, targetId: null }, { ...condor, phase: "toString" }]);
@@ -83,6 +83,50 @@ test("the zombie teeth snap once per new target and stay still on portrait or ni
   assert.equal(next.src, original.src);
   feed.update([retarget]);
   assert.equal(root.children[0], row); assert.equal(row.children[1], next);
+});
+
+test("only a zombie with a known remaining lifetime shows a quiet timer beneath its own portrait", () => {
+  const { root, feed } = fixture();
+  const input = attack => ({ ...attack, remainingSeconds: 62.1 });
+  feed.update([input(zombie), input(frog), input(condor)]);
+  const [row, frogRow, condorRow] = root.children;
+  const [animal, timer] = row.children[0].children;
+  const glyph = row.children[1], message = row.children[3];
+  assert.match(animal.src, /mushroom-zombie\.png$/);
+  assert.equal(timer.attrs.get("role"), "timer");
+  assert.equal(timer.attrs.get("aria-live"), "off");
+  assert.equal(timer.hidden, false);
+  assert.equal(timer.textContent, "1:03");
+  assert.equal(frogRow.children[0].children.length, 0);
+  assert.equal(condorRow.children[0].children.length, 0);
+
+  feed.update([{ ...zombie, remainingSeconds: 60 }]);
+  assert.equal(timer.textContent, "1:00");
+  assert.equal(row.children[1], glyph);
+  assert.equal(message.textContent, "蘑菇僵尸锁定小红");
+  const retargeted = { ...zombie, targetId: "p9", targetName: "小蓝", remainingSeconds: 59.6 };
+  feed.update([retargeted]);
+  assert.equal(row.children[0].children[1], timer);
+  assert.equal(timer.textContent, "1:00");
+  const nextGlyph = row.children[1];
+  for (const [seconds, text] of [[59, "0:59"], [0, "可击倒"], [121, "2:01"]]) {
+    feed.update([{ ...retargeted, remainingSeconds: seconds }]);
+    assert.equal(row.children[1], nextGlyph);
+    assert.equal(timer.textContent, text);
+  }
+  try {
+    setLocale("en", { persist: false }); feed.update([retargeted]);
+    assert.match(timer.attrs.get("aria-label"), /vulnerable to knockdown/);
+    feed.update([{ ...retargeted, remainingSeconds: 0 }]);
+    assert.equal(timer.textContent, "Vulnerable"); assert.equal(root.children[0], row);
+    setLocale("zh-CN", { persist: false }); feed.update([{ ...retargeted, remainingSeconds: 0 }]);
+    assert.equal(timer.textContent, "可击倒");
+  } finally { setLocale("zh-CN", { persist: false }); }
+  for (const missing of [null, undefined, NaN, -1, Infinity]) {
+    feed.update([{ ...retargeted, remainingSeconds: missing }]);
+    assert.equal(timer.hidden, true); assert.equal(timer.textContent, "");
+    assert.equal(root.children[0], row); assert.equal(row.children[1], nextGlyph);
+  }
 });
 
 test("all cropped condor portraits match their documented local game asset renders", () => {

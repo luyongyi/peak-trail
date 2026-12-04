@@ -7,6 +7,20 @@ const finite = (value) => typeof value === 'number' && Number.isFinite(value) ? 
 const range = (value) => finite(value) !== null && value >= 0 ? value : null;
 const dimensions = (value) => { const result = vector(value, 3); return result?.every((n) => n >= 0) ? result : null; };
 const isObservedZombie = object => object.kind === 'zombie' && object.source === 'photon-observed-zombie';
+const ZOMBIE_LIFETIME_MS = 120000; // Native 3.1 MushroomZombie prefab, measured from Awake().
+
+function zombieFallEligibleAt(object, prior) {
+  const born = range(object.spawnTime);
+  if (born === null) return null;
+  const latest = born + ZOMBIE_LIFETIME_MS;
+  const reported = range(object.fallEligibleAtMs);
+  if (Object.hasOwn(object, 'fallEligibleAtMs')) return reported !== null && reported <= latest + 0.01 ? reported : null;
+  if (prior?.fallEligibleAtMs != null) return prior.fallEligibleAtMs;
+  // Older collectors distinguish a fresh live birth only in the initial sleeping snapshot.
+  if (object.state === 'sleeping' && object.activity === 'sleeping' && object.stateEvidence === 'native-initial-state'
+    && object.stateTime === born) return latest;
+  return null;
+}
 
 export function normalizeWorldObject(value) {
   if (!value || typeof value.objectId !== 'string' || !value.objectId || !KINDS.has(value.kind)) return null;
@@ -79,6 +93,7 @@ export function buildWorldTimeline(records = []) {
         if (prior && Number.isFinite(object.spawnTime) && Number.isFinite(prior.spawnTime) && object.spawnTime < prior.spawnTime) continue;
         const sameBirth = prior && prior.spawnTime === object.spawnTime ? prior : null;
         object = { ...object, revealed: object.revealed === true || object.state === 'active' || sameBirth?.revealed === true,
+          fallEligibleAtMs: zombieFallEligibleAt(object, sameBirth),
           pos: object.pos ?? sameBirth?.pos ?? null,
           positionTime: object.pos ? object.positionTime : sameBirth?.positionTime,
           positionSource: object.pos ? object.positionSource : sameBirth?.positionSource };

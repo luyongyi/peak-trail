@@ -355,7 +355,7 @@ function observedZombies(raw) {
       || item.pos !== null && (!Array.isArray(item.pos) || item.pos.length !== 3 || !item.pos.every(n => finite(n, 1e7))
         || !["photon-instantiation", "photon-character-hip"].includes(item.positionSource))) return {};
     ids.add(item.objectId);
-    zombies.push({ objectId: item.objectId, kind: "zombie", prefabName: "MushroomZombie", source: item.source,
+    const zombie = { objectId: item.objectId, kind: "zombie", prefabName: "MushroomZombie", source: item.source,
       pos: item.pos, positionTime: item.positionTime, positionSource: item.positionSource,
       activity: item.activity, state: item.state, stateTime: item.stateTime,
       stateEvidence: ["native-initial-state", "photon-rpc"].includes(item.stateEvidence) ? item.stateEvidence : "unknown",
@@ -363,7 +363,14 @@ function observedZombies(raw) {
         && item.targetObservedAtMs >= item.spawnTime && finite(raw.lastPacketSeconds, 1e9)
         && item.targetObservedAtMs <= raw.lastPacketSeconds * 1000 + 0.01
         ? { targetPlayerId: item.targetPlayerId, targetObservedAtMs: item.targetObservedAtMs } : {}),
-      spawnTime: item.spawnTime, warningRadius: 20 });
+      spawnTime: item.spawnTime, warningRadius: 20 };
+    // New collectors explicitly revoke this clock when control changes hands.
+    // Legacy projections omit the field entirely.
+    if (Object.hasOwn(item, "fallEligibleAtMs")) {
+      const deadline = item.fallEligibleAtMs;
+      zombie.fallEligibleAtMs = finite(deadline, 1e12) && deadline >= 0 && deadline <= item.spawnTime + 120000.01 ? deadline : null;
+    }
+    zombies.push(zombie);
   }
   return { zombieProjectionVersion: 1, zombies };
 }
