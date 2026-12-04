@@ -203,25 +203,27 @@ test("inactive outcomes never poll or offer downloads except completed", async (
   assert.equal(formatBytes(831309), "811.8 KB");
 });
 
-test("library groups stable host keys, shows latest two by completion time, and excludes expired files", () => {
+test("library shows the ten newest available archives per stable host and respects the active collector limit", () => {
   const now = Date.parse("2026-10-29T12:00:00Z");
   const saved = (number, hostKey = "host-one", fields = {}) => parseCapture(capture("completed", {
     featureCode: number.toString(16).toUpperCase().padStart(20, "0"), hostKey, hostName: "同名房主",
-    startedUtc: `2026-10-${String(20 + number).padStart(2, "0")}T10:00:00Z`,
-    completedUtc: `2026-10-${String(20 + number).padStart(2, "0")}T12:00:00Z`,
+    startedUtc: new Date(Date.UTC(2026, 9, 28, number)).toISOString(),
+    completedUtc: new Date(Date.UTC(2026, 9, 28, number, 30)).toISOString(),
     expiresUtc: "2026-11-02T12:00:00Z", ...fields,
   }));
-  const older = saved(3), latest = saved(5), previous = saved(4);
-  const secondHost = saved(2, "host-two"), expired = saved(6, "host-two", { expiresUtc: "2026-10-29T12:00:00Z" });
-  const unavailable = saved(7, "host-two", { archiveAvailable: false });
-  const groups = groupHistory([older, latest, previous, secondHost, expired, unavailable], now);
-  assert.equal(groups.length, 2, "same nickname must not merge different host identities");
-  assert.deepEqual(groups[0].captures, [latest, previous]);
-  assert.deepEqual(groups[1].captures, [secondHost]);
+  const recordings = Array.from({ length: 11 }, (_, i) => saved(i + 1));
+  const secondHost = saved(1, "host-two"), expired = saved(12, "host-one", { expiresUtc: "2026-10-29T12:00:00Z" });
+  const unavailable = saved(13, "host-one", { archiveAvailable: false });
+  for (const count of [9, 10, 11]) {
+    const sample = recordings.slice(0, count);
+    const groups = groupHistory([...sample, secondHost, expired, unavailable], now);
+    assert.equal(groups.length, 2, "same nickname must not merge different host identities");
+    assert.deepEqual(groups[0].captures, sample.slice(-10).reverse());
+    assert.deepEqual(groups[1].captures, [secondHost]);
+  }
+  assert.deepEqual(groupHistory(recordings, now, 2)[0].captures, recordings.slice(-2).reverse());
   assert.equal(groupHistory([saved(1, null), saved(2, null)], now).length, 2, "unidentified sessions remain separate");
-  assert.equal(latest.startedUtc, "2026-10-25T10:00:00Z");
-  assert.equal(latest.completedUtc, "2026-10-25T12:00:00Z");
-  assert.equal(Object.hasOwn(latest, "createdUtc"), false);
+  assert.equal(Object.hasOwn(recordings[0], "createdUtc"), false);
 });
 
 test("opening the library recovers the active server capture without another start or saved browser identity", async () => {

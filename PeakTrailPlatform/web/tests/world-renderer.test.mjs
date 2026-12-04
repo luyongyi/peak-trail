@@ -111,6 +111,26 @@ test("native zombie portrait appears on activation, persists without new poses a
   for (const t of [2, 8, 10]) { renderer.update(t); assert.equal(renderer.entries.size, 0); }
   renderer.dispose();
 });
+test("the zombie names its observed target, including after a switch or rewind", () => {
+  const { renderer } = createHarness();
+  const base = objectFixture({ objectId: "z1", kind: "zombie", prefabName: "MushroomZombie", spawnTime: 0,
+    source: "photon-observed-zombie", state: "active", activity: "chasing", warningRadius: 20, pos: [0, 0, 0] });
+  const snap = (t, target) => ({ type: "world_snapshot", t, scope: "zombie", complete: true,
+    objects: [{ ...base, ...target }] });
+  const trace = traceFixture([base], [snap(1, { targetPlayerId: "p2", targetObservedAtMs: 1000 }),
+    snap(2, { targetPlayerId: "p1", targetObservedAtMs: 2000 }), snap(3, {})]);
+  trace.participants = [{ id: "p1", nickname: "Near" }, { id: "p2", nickname: "Far" }];
+  renderer.setData(trace, null, new THREE.Vector3());
+  const players = [{ playerId: "p1", pos: [1, 0, 0] }, { playerId: "p2", pos: [30, 0, 0] }];
+  for (const [time, name] of [[0, null], [1.2, "Far"], [2.2, "Near"], [3.2, null], [1.5, "Far"]]) {
+    renderer.update(time, { players });
+    const label = renderer.entries.get(base.objectId).text.textContent;
+    assert.equal(label.includes("Far"), name === "Far");
+    assert.equal(label.includes("Near"), name === "Near");
+  }
+  renderer.dispose();
+});
+
 test("observed condors mark only their recorded live target, disappear on release, and follow a rewound playhead", () => {
   const { renderer } = createHarness();
   const condor = { objectId: "condor:755", kind: "condor_target", targetPlayerId: "p2", source: "photon-observed-condor",

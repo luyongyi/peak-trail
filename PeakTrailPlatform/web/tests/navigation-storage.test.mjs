@@ -24,11 +24,13 @@ test("capacity is read without blocking navigation and pauses while the page is 
   const elements = new Map(["navigationStorage", "navigationStorageEstimate", "navigationStorageUsed"].map(
     id => [id, { hidden: true, dataset: {}, textContent: "" }]));
   const events = new Map(), timers = new Map(), calls = [];
-  let nextTimer = 0, status = 200;
-  const document = { hidden: false, getElementById: id => elements.get(id), addEventListener: (event, handler) => events.set(event, handler) };
+  const notes = [{ textContent: "" }, { textContent: "" }];
+  let nextTimer = 0, status = 200, retention;
+  const document = { hidden: false, getElementById: id => elements.get(id), querySelectorAll: () => notes,
+    addEventListener: (event, handler) => events.set(event, handler) };
   const window = {
     addEventListener: (event, handler) => events.set(event, handler),
-    fetch: async (path, options) => { calls.push({ path, options }); return new Response(JSON.stringify(usage), { status }); },
+    fetch: async (path, options) => { calls.push({ path, options }); return new Response(JSON.stringify({ ...usage, retention }), { status }); },
     setTimeout: (handler, delay) => { const id = ++nextTimer; timers.set(id, { handler, delay }); return id; },
     clearTimeout: id => timers.delete(id),
   };
@@ -40,6 +42,11 @@ test("capacity is read without blocking navigation and pauses while the page is 
   assert.equal(calls[0].options.method ?? "GET", "GET");
   assert.equal(elements.get("navigationStorage").dataset.state, "available");
   assert.deepEqual([...timers.values()].map(timer => timer.delay), [45000]);
+  assert.ok(notes.every(note => note.textContent === "每位房主最近 2 份 · 最长 7 天"));
+  retention = { maxPerHost: 10, maxAgeDays: 7 };
+  document.hidden = true; events.get("visibilitychange")();
+  document.hidden = false; events.get("visibilitychange")(); await settled();
+  assert.ok(notes.every(note => note.textContent === "每位房主最近 10 份 · 最长 7 天"));
 
   document.hidden = true;
   events.get("visibilitychange")();
@@ -48,9 +55,10 @@ test("capacity is read without blocking navigation and pauses while the page is 
   document.hidden = false;
   events.get("visibilitychange")();
   await settled();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.equal(elements.get("navigationStorage").dataset.state, "unavailable");
   assert.equal(elements.get("navigationStorageUsed").hidden, true);
+  assert.ok(notes.every(note => note.textContent === "录像最长保存 7 天"));
   events.get("pagehide")();
   assert.equal(timers.size, 0);
 });

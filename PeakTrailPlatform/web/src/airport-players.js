@@ -76,9 +76,7 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
         const element = document.createElement("div"), image = document.createElement("img"), fallback = document.createElement("span"), name = document.createElement("span");
         element.className = "airport-player"; image.alt = ""; image.hidden = true;
         fallback.className = "airport-player-fallback"; name.className = "airport-player-name";
-        const direction = document.createElement("i");
-        direction.className = "teammate-direction"; direction.setAttribute("aria-hidden", "true");
-        element.append(image, fallback, name, direction); root.append(element);
+        element.append(image, fallback, name); root.append(element);
         labels.set(player.id, label = { element, image, fallback, name, fingerprint: null });
       }
       label.element.title = player.nickname || player.id;

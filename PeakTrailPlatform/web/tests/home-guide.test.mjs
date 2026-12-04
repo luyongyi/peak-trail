@@ -41,7 +41,8 @@ test("all public navigation and download entrypoints use the current Windows pac
 
 test("navigation instructions keep room consent, retention and native replay prerequisites", () => {
   assert.match(record, /征得队友同意/);
-  assert.match(record, /每位房主最近 2 份 · 最长 7 天/);
+  assert.equal((record.match(/data-replay-retention>录像最长保存 7 天/g) || []).length, 2);
+  assert.match(guide, /录像最长保存 7 天/);
   assert.match(guide, /Windows x64/);
   assert.match(guide, /正版 PEAK 3\.1\.0/);
   assert.match(guide, /3\.0\.1 录像需要 PEAK 3\.0\.1 和对应的旧版组件/);

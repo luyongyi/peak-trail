@@ -6,7 +6,7 @@ const viewport = { width: 640, height: 480 };
 
 test("edge bearings keep left/right across the eye plane and meet the viewport at the target's pixel angle", () => {
   const project = (x, y, w) => projectNavigationPortrait(x, y, w, 800, 400);
-  assert.deepEqual(project(.5, .5, 2), { x: 500, y: 150, edge: null, angle: 0 });
+  assert.deepEqual(project(.5, .5, 2), { x: 500, y: 150, edge: null });
   for (const w of [-2, 0, 2]) {
     const nearRight = project(3, .3, w);
     assert.equal(nearRight.edge, "right");
@@ -30,7 +30,7 @@ test("edge stacks fit along their own side on a phone, preserve each bearing and
   assert.deepEqual(layoutNavigationPortraits([...entries].reverse(), options), placed);
   const top = placed.filter(entry => entry.id !== "left");
   assert.equal(top.length, 4);
-  assert.ok(top.every(entry => entry.edge === "top" && entry.angle === -90 && entry.top > 60));
+  assert.ok(top.every(entry => entry.edge === "top" && entry.top > 60));
   assertSeparated(top.map(entry => ({ ...entry, width: entry.size, height: entry.size })));
   assertInside(placed.map(entry => ({ ...entry, width: entry.size, height: entry.size })), { width, height });
   const side = ["b", "a"].map(id => ({ id, size: 28, ...projectNavigationPortrait(-4, 0, 1, width, height) }));
@@ -41,8 +41,8 @@ test("a phone notch and a home-indicator strip keep corner cues on the correct s
   const width = 844, height = 390;
   const obstacles = [{ left: 0, right: 60, top: 0, bottom: height },
     { left: 0, right: width, top: height - 34, bottom: height }, { left: 0, right: width, top: 0, bottom: 14 }];
-  const top = { id: "top", size: 28, x: 28, y: 26, edge: "top", angle: -150 };
-  const bottom = { id: "side", size: 28, x: 26, y: height - 26, edge: "left", angle: 132 };
+  const top = { id: "top", size: 28, x: 28, y: 26, edge: "top" };
+  const bottom = { id: "side", size: 28, x: 26, y: height - 26, edge: "left" };
   const [a, b] = layoutNavigationPortraits([top, bottom], { width, height, obstacles });
   assert.equal(a.edge, "top"); assert.equal(b.edge, "left");
   assert.ok(a.left > 60 && a.left < width / 2 && a.top >= 14 && a.top < height / 2);

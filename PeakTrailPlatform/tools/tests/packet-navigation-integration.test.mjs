@@ -75,7 +75,8 @@ test("enabled navigation exposes safe readiness and empty fresh-browser state; o
     headers: { origin: f.base, "content-type": "application/json" }, body: '{"roomCode":"DRXPTJ"}' });
   assert.equal(lookup.status, 200);
   assert.equal(lookup.headers.get("access-control-allow-origin"), null);
-  assert.deepEqual(await lookup.json(), { roomCode: "DRXPTJ", active: null, history: [], hasMore: false });
+  assert.deepEqual(await lookup.json(), { roomCode: "DRXPTJ", active: null, history: [], hasMore: false,
+    retention: { maxPerHost: 2, maxAgeDays: 7 } });
   assert.deepEqual(f.calls, [{ method: "GET", path: "/api/v1/rooms/DRXPTJ/captures", authorization: `Bearer ${API_KEY}` }]);
 });
 

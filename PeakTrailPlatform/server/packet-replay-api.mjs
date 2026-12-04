@@ -3,6 +3,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isIP } from "node:net";
 import { GAME_ITEM_KEYS } from "../web/src/game-text.js";
+import { readReplayRetention } from "../web/src/replay-retention.js";
 
 const PREFIX = "/api/packet-replay";
 const NAVIGATION = "/api/navigation";
@@ -140,6 +141,12 @@ function captureDto(value, expectedRoom = null, expectedFeature = null) {
   };
 }
 
+function retentionDto(value) {
+  const retention = readReplayRetention(value);
+  if (!retention) throw new Error("upstream_invalid_response");
+  return retention;
+}
+
 function captureListDto(value) {
   if (!object(value) || !Array.isArray(value.history) || value.history.length > 100 || typeof value.hasMore !== "boolean")
     throw new Error("upstream_invalid_response");
@@ -157,7 +164,7 @@ function captureListDto(value) {
   if (Boolean(active) !== Boolean(first) || active && (active.roomCode !== first.roomCode ||
     active.featureCode !== first.featureCode || active.status !== first.status)) throw new Error("upstream_invalid_response");
   return { active, activeCaptures, history: value.history.map(item => captureDto(item)),
-    hasMore: value.hasMore, retention: { maxPerHost: 2, maxAgeDays: 7 } };
+    hasMore: value.hasMore, retention: retentionDto(value.retention) };
 }
 
 // A caller must explicitly supply the one room code being queried. Never use
@@ -175,7 +182,7 @@ function roomCapturesDto(value, room) {
     features.add(capture.featureCode);
     return capture;
   });
-  return { roomCode: room, active, history, hasMore: value.hasMore };
+  return { roomCode: room, active, history, hasMore: value.hasMore, retention: retentionDto(value.retention) };
 }
 
 function searchName(value) {
@@ -206,7 +213,7 @@ function replaySearchDto(value, requestedName) {
       startedUtc: capture.startedUtc, completedUtc: capture.completedUtc, status: "completed",
       archiveAvailable: true, zipBytes: capture.zipBytes, expiresUtc: capture.expiresUtc };
   });
-  return { hostName: requestedName, history, hasMore: value.hasMore };
+  return { hostName: requestedName, history, hasMore: value.hasMore, retention: retentionDto(value.retention) };
 }
 
 const displayName = value => typeof value === "string"
@@ -335,6 +342,8 @@ function observedZombies(raw) {
       || !Array.isArray(raw.zombies) || raw.zombies.length > 256) return {};
   const activities = new Set(["unknown", "sleeping", "wakingup", "idle", "chasing", "lunging", "lungerecovery", "dead"]);
   const states = new Set(["unknown", "sleeping", "active", "dead"]), ids = new Set(), zombies = [];
+  const targets = new Set(raw.players.filter(p => object(p) && p.connected === true && !p.isInactive && p.isCollector === false
+    && playerId(p.playerId) && p.playerId === `p${p.actorNumber}` && count(p.actorNumber)).map(p => p.playerId));
   for (const item of raw.zombies) {
     if (!object(item) || !/^z[1-9][0-9]{0,9}$/.test(item.objectId) || ids.has(item.objectId)
       || item.kind !== "zombie" || item.prefabName !== "MushroomZombie" || item.source !== "photon-observed-zombie"
@@ -350,6 +359,10 @@ function observedZombies(raw) {
       pos: item.pos, positionTime: item.positionTime, positionSource: item.positionSource,
       activity: item.activity, state: item.state, stateTime: item.stateTime,
       stateEvidence: ["native-initial-state", "photon-rpc"].includes(item.stateEvidence) ? item.stateEvidence : "unknown",
+      ...(item.state === "active" && targets.has(item.targetPlayerId) && finite(item.targetObservedAtMs, 1e12)
+        && item.targetObservedAtMs >= item.spawnTime && finite(raw.lastPacketSeconds, 1e9)
+        && item.targetObservedAtMs <= raw.lastPacketSeconds * 1000 + 0.01
+        ? { targetPlayerId: item.targetPlayerId, targetObservedAtMs: item.targetObservedAtMs } : {}),
       spawnTime: item.spawnTime, warningRadius: 20 });
   }
   return { zombieProjectionVersion: 1, zombies };
@@ -494,7 +507,7 @@ function storageDto(raw) {
     throw new Error("upstream_invalid_response");
   }
   return { availableBytes, reserveBytes: floorBytes, recordingBytes, averageCaptureBytes: bytesPerCaptureEstimate,
-    sampleSize: sampleCount, estimatedRemainingCaptures: estimatedCapturesRemaining, canStart };
+    sampleSize: sampleCount, estimatedRemainingCaptures: estimatedCapturesRemaining, canStart, retention: retentionDto(raw.retention) };
 }
 
 /** Operator sessions stay in memory; Steam credentials and the collector key never reach the browser. */

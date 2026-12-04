@@ -108,7 +108,7 @@ test("airport floor points to teammates beyond the panned plan and restores thei
   assert.equal(b.dataset.edge, "right"); assert.equal(c.dataset.edge, "right");
   assert.notEqual(b.style.transform, c.style.transform);
   assert.equal(b.hidden, false); assert.equal(c.hidden, false);
-  assert.equal(b.children[3].className, "teammate-direction");
+  assert.equal(b.children.length, 3);
   overlay.update(update({ reset: false, participants, samples: positions(2, [46, 1, 100], [44, 1, 102], [35, 1, 98]) }));
   overlay.render(null, true, true, true);
   assert.equal(root.children.length, 3);

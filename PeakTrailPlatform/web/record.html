@@ -89,7 +89,7 @@
           <p id="navigationDescription" class="field-note" hidden></p>
           <p id="navigationShared" class="field-note" hidden>已共享房间导航。</p>
           <p id="navigationNote" class="field-note" hidden></p>
-          <p class="field-note navigation-retention">每位房主最近 2 份 · 最长 7 天</p>
+          <p class="field-note navigation-retention" data-replay-retention>录像最长保存 7 天</p>
         </section>
         <section id="navigationRoomHistory" class="panel" aria-labelledby="navigationRoomHistoryHeading" hidden>
           <div class="panel-heading"><div><p class="eyebrow">房间 <span id="navigationRoomHistoryCode" class="code-input"></span></p><h2 id="navigationRoomHistoryHeading">房间录像</h2></div></div>
@@ -141,7 +141,7 @@
           </section>
           <section class="panel" aria-labelledby="historyTitle">
             <div class="panel-heading"><div><p class="eyebrow">录像归档</p><h2 id="historyTitle">最近的攀登</h2></div><button id="libraryRefresh" type="button" class="text-button">刷新列表</button></div>
-            <p class="muted">按房主保留最近 2 份录像 ZIP，最多保存 7 天。请及时下载。</p>
+            <p class="muted" data-replay-retention>录像最长保存 7 天</p>
             <p id="historyEmpty" class="field-note">正在读取录像…</p>
             <div id="historyList" aria-live="polite"></div>
             <p id="historyMore" class="field-note" hidden>这里只显示最近的录像；仍在保留期内的文件也可用下方联机码与特征码查找。</p>

@@ -28,10 +28,25 @@ test("nickname lookup uses the filtered collector endpoint and exposes no privat
   const f = await fixture(t); const response = await f.search({ hostName: " Mylu " });
   assert.equal(response.status, 200); const value = await response.json();
   assert.equal(value.history.length, 1); assert.equal(value.hostName, "Mylu");
+  assert.deepEqual(value.retention, { maxPerHost: 2, maxAgeDays: 7 });
   assert.equal(value.history[0].featureCode, RECORD.featureCode);
   assert.ok(!JSON.stringify(value).includes("private-steam")); assert.ok(!("hostKey" in value.history[0]));
   assert.deepEqual(f.calls, [{ method: "GET", url: "/api/v1/replays/search?hostName=Mylu" }]);
   assert.equal(response.headers.get("cache-control"), "no-store");
+});
+
+test("nickname lookup preserves ten retained ZIPs and allows results from multiple hosts with the same name", async t => {
+  const history = Array.from({ length: 10 }, (_, i) => ({ ...RECORD, featureCode: (i + 1).toString(16).toUpperCase().padStart(20, "0") }));
+  const policy = { maxPerHost: 10, maxAgeDays: 7 };
+  const result = { hostName: "Mylu", history, hasMore: false, retention: { ...policy, privateField: "discard" } };
+  const f = await fixture(t, result);
+  const response = await (await f.search()).json();
+  assert.deepEqual(response.history.map(row => row.featureCode), history.map(row => row.featureCode));
+  assert.deepEqual(response.retention, policy);
+  history.push({ ...RECORD, hostKey: "second-host", featureCode: "B".repeat(20) });
+  assert.equal((await (await f.search()).json()).history.length, 11);
+  result.retention = { maxPerHost: 100, maxAgeDays: 7 };
+  assert.equal((await f.search()).status, 502);
 });
 test("fresh browsers and empty requests never enumerate all recordings", async t => {
   const f = await fixture(t);

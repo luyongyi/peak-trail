@@ -9,6 +9,18 @@ import { frogRangeSegments } from './frog-range.js';
 import { tr } from './i18n.js';
 
 const LABELS = { item: '掉落物', placed_object: '放置物', mine: '孢子地雷', zombie: '蘑菇僵尸', zombie_spawn: '僵尸生成点', sleep_fog: '昏睡雾', spore_cloud: '孢子云', fog_safe_zone: '灯光保护区' };
+
+function zombieStatusLabel(object, time, participants) {
+  if (object.state === 'sleeping') return tr('休眠', 'Sleeping');
+  if (object.state !== 'active') return tr('状态待同步', 'State pending');
+  if (Number.isFinite(object.targetObservedAtMs) && object.targetObservedAtMs >= object.spawnTime
+      && object.targetObservedAtMs <= time * 1000 + 0.01) {
+    const target = participants?.find(player => player.id === object.targetPlayerId && !player.isCollector && !player.isSpectator);
+    if (target) return tr(`最近锁定 ${target.nickname || target.id}`, `Last targeted ${target.nickname || target.id}`);
+  }
+  return tr('已激活', 'Active');
+}
+
 function disposeTree(root) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
   root.traverse((node) => { if (node.geometry) geometries.add(node.geometry); for (const material of Array.isArray(node.material) ? node.material : node.material ? [node.material] : []) materials.add(material); });
@@ -260,10 +272,7 @@ export class WorldRenderer {
       } else entry.group.scale.fromArray(object.scale);
       const distance = entry.warning ? ` · ${Math.round(entry.warning.distance)}m` : '';
       const name = ['item', 'placed_object', 'frog'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
-      const zombieState = observedZombie ? {
-        sleeping: tr('休眠', 'Sleeping'), active: tr('已激活', 'Active'),
-        unknown: tr('状态待同步', 'State pending'),
-      }[object.state || 'unknown'] : null;
+      const zombieState = observedZombie ? zombieStatusLabel(object, time, this.trace?.participants) : null;
       entry.text.textContent = object.authority === 'map-baseline'
         ? ''
         : `${name}${distance}${observedZombie ? ` · ${zombieState}` : enemy ? entry.warning?.active ? ' · 已激活' : ' · 预警' : ''}${object.statusEnabled === false ? ' · 昏睡关闭' : ''}`;

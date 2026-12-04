@@ -1096,11 +1096,6 @@ export class TrailScene {
       name.textContent = participant.nickname || participant.id;
       label.title = name.textContent;
       label.append(portrait, name);
-      if (this.isPacketNavigation) {
-        const direction = document.createElement("i");
-        direction.className = "teammate-direction";
-        label.append(direction);
-      }
       this.labelOverlay.append(label);
       this.playerLabels.set(participant.id, { element: label, leader, image, fallback, url: null });
       this.setPlayerPortrait(participant.id, this.playerPortraits.get(participant.id));

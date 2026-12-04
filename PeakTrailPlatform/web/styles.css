@@ -1562,20 +1562,13 @@ button:disabled {
   --portrait-safe-right: env(safe-area-inset-right, 0px);
   --portrait-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
-.teammate-direction { display: none; pointer-events: none; }
-[data-edge] > .teammate-direction {
-  display: block; position: absolute; top: 50%; left: 50%; width: 0; height: 0;
-  color: var(--player-color, #fff3be); border-block: 4px solid transparent; border-left: 7px solid currentColor;
-  transform: translate(-50%, -50%) rotate(var(--edge-angle)) translateX(calc(var(--portrait-size, 40px) / 2 + 5px));
-  filter: drop-shadow(0 0 1px #09110d) drop-shadow(0 1px 1px #09110d);
-}
 .airport-player[data-edge] .airport-player-name { display: none; }
 .trail-player-labels.is-navigation [data-condor-alert] { z-index: 1; }
-.trail-player-labels.is-navigation [data-condor-alert]::before {
+.trail-player-labels.is-navigation [data-condor-alert]:not([data-edge])::before {
   content: ""; position: absolute; inset: -3px; border: 2px solid #ff674e;
   border-radius: 50%; box-shadow: 0 0 0 1px #321714;
 }
-.trail-player-labels.is-navigation [data-condor-alert]::after {
+.trail-player-labels.is-navigation [data-condor-alert]:not([data-edge])::after {
   content: attr(data-condor-alert); position: absolute; bottom: calc(100% + 4px);
   white-space: nowrap; padding: 2px 5px; border-radius: 4px;
   color: white; background: #782a23; font: 600 11px/1.3 system-ui, sans-serif;

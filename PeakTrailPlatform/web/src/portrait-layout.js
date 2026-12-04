@@ -46,26 +46,24 @@ export function projectNavigationPortrait(clipX, clipY, clipW, width, height, si
   if (!(width > 0 && height > 0) || !Number.isFinite(clipX + clipY + clipW)) return null;
   const cx = width / 2, cy = height / 2;
   if (!forceEdge && clipW > 0 && Math.abs(clipX) <= clipW && Math.abs(clipY) <= clipW) {
-    return { x: cx * (1 + clipX / clipW), y: cy * (1 - clipY / clipW), edge: null, angle: 0 };
+    return { x: cx * (1 + clipX / clipW), y: cy * (1 - clipY / clipW), edge: null };
   }
   let dx = clipX * cx, dy = -clipY * cy;
   if (Math.abs(dx) + Math.abs(dy) < .000001) {
     if (clipW === 0) return null; // A point exactly at the eye has no bearing.
     dx = 0; dy = clipW < 0 ? 1 : -1;
   }
-  const inset = size / 2 + 12; // Space for the outward arrow and stroke.
+  const inset = size / 2 + 6;
   const rx = Math.max(.01, cx - inset), ry = Math.max(.01, cy - inset);
   const horizontal = Math.abs(dx) / rx >= Math.abs(dy) / ry;
   const scale = horizontal ? rx / Math.abs(dx) : ry / Math.abs(dy);
   return { x: cx + scale * dx, y: cy + scale * dy,
-    edge: horizontal ? (dx < 0 ? "left" : "right") : (dy < 0 ? "top" : "bottom"),
-    angle: Math.atan2(dy, dx) * 180 / Math.PI };
+    edge: horizontal ? (dx < 0 ? "left" : "right") : (dy < 0 ? "top" : "bottom") };
 }
 
-export function setPortraitEdge(element, { edge, angle }) {
+export function setPortraitEdge(element, { edge }) {
   if (edge) {
     if (element.dataset.edge !== edge) element.dataset.edge = edge;
-    element.style.setProperty("--edge-angle", `${Math.round(angle)}deg`);
   } else if (element.dataset.edge !== undefined) delete element.dataset.edge;
 }
 
@@ -99,7 +97,7 @@ export function navigationPortraitObstacles(overlay) {
 }
 
 // Fit edge neighbours along the border in bearing order, including several
-// players at exactly the same bearing. Arrows keep pointing at their own target.
+// players at exactly the same bearing.
 function layoutEdgePortraits(entries, { width, height, obstacles = [] }) {
   const positions = [];
   for (const edge of ["top", "bottom", "left", "right"]) {
@@ -109,7 +107,7 @@ function layoutEdgePortraits(entries, { width, height, obstacles = [] }) {
     if (!group.length) continue;
     const maxSize = Math.max(...group.map(entry => entry.size)), length = horizontal ? width : height;
     // Top/bottom portraits own the corners so the side portraits can never cover them.
-    const margin = Math.min(length / 2, maxSize / 2 + 12 + (horizontal ? 0 : maxSize + 4));
+    const margin = Math.min(length / 2, maxSize / 2 + 6 + (horizontal ? 0 : maxSize + 4));
     const gap = Math.min(maxSize + 4, (length - margin * 2) / Math.max(1, group.length - 1));
     const fromStart = [], fromEnd = [];
     for (let i = 0; i < group.length; i++) {
@@ -131,7 +129,7 @@ function layoutEdgePortraits(entries, { width, height, obstacles = [] }) {
 }
 
 function avoidEdgeControls(x, y, size, width, height, obstacles, placed) {
-  const pad = size / 2 + 10;
+  const pad = size / 2 + 6;
   const hits = (cx, cy) => obstacles.some(r => cx + pad > r.left && cx - pad < r.right && cy + pad > r.top && cy - pad < r.bottom)
     || placed.some(p => Math.abs(cx - p.left - p.size / 2) < (size + p.size) / 2
       && Math.abs(cy - p.top - p.size / 2) < (size + p.size) / 2);

@@ -1,3 +1,5 @@
+import { readReplayRetention } from "./replay-retention.js";
+
 const REFRESH_MS = 45_000;
 const TIMEOUT_MS = 8_000;
 const numberFormat = new Intl.NumberFormat("zh-CN");
@@ -37,6 +39,7 @@ export function mountNavigationStorage(document, window) {
   const panel = document.getElementById("navigationStorage");
   const estimate = document.getElementById("navigationStorageEstimate");
   const used = document.getElementById("navigationStorageUsed");
+  const policyNotes = document.querySelectorAll("[data-replay-retention]");
   let timer, request, active = true;
 
   const render = value => {
@@ -47,6 +50,9 @@ export function mountNavigationStorage(document, window) {
     estimate.title = state.title;
     used.hidden = !state.used;
     panel.hidden = false;
+    const policy = value && readReplayRetention(value.retention);
+    const note = policy ? `每位房主最近 ${policy.maxPerHost} 份 · 最长 ${policy.maxAgeDays} 天` : "录像最长保存 7 天";
+    for (const element of policyNotes) if (element.textContent !== note) element.textContent = note;
   };
 
   async function refresh() {

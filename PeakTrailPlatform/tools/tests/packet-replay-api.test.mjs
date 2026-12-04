@@ -210,21 +210,24 @@ test("navigation storage shares bounded read-only estimates and drops collector-
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.deepEqual(await response.json(), { availableBytes: 25000000000, reserveBytes: 16106127360,
       recordingBytes: 220000000, averageCaptureBytes: 80000000, sampleSize: 4,
-      estimatedRemainingCaptures: 111, canStart: true });
+      estimatedRemainingCaptures: 111, canStart: true, retention: { maxPerHost: 2, maxAgeDays: 7 } });
   }
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].method, "GET");
   assert.equal(f.calls[0].path, "/api/v1/storage");
   assert.equal(f.calls[0].headers.authorization, `Bearer ${API_KEY}`);
   assert.equal((await fetch(f.base + "/api/navigation/storage", { method: "POST" })).status, 405);
+  raw.retention = { maxPerHost: 10, maxAgeDays: 7, privatePath: "/private" };
+  time += 15000;
+  assert.deepEqual((await (await get()).json()).retention, { maxPerHost: 10, maxAgeDays: 7 });
   raw.sampleCount = -1;
   time += 15000;
   const invalid = await get();
   assert.equal(invalid.status, 503);
   assert.equal((await invalid.json()).code, "capture_storage_unavailable");
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, 3);
   assert.equal((await get()).status, 503);
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, 3);
 });
 
 test("authenticated start preserves idempotency and uses only server-side authorization", async () => {
@@ -494,6 +497,22 @@ test("observed zombies expose only verified entity state and reach the world sna
     client.consume(value); assert.equal(frames.length, 1, "unchanged world is not appended twice");
     live = { ...live, zombies: [{ ...zombie, state: "active", activity: "chasing", stateEvidence: "photon-rpc" }] };
     client.consume(await read()); assert.equal(frames.at(-1).record.objects[0].state, "active");
+    const active = { ...live.zombies[0], targetPlayerId: "p1", targetObservedAtMs: 11800 };
+    const roster = [{ ...LIVE.players[0], actorNumber: 1, connected: true }, LIVE.players[1]];
+    live = { ...live, players: roster, zombies: [active] };
+    client.consume(await read());
+    assert.equal(frames.at(-1).record.objects[0].targetPlayerId, "p1");
+    assert.equal(frames.at(-1).record.objects[0].targetObservedAtMs, 11800);
+    for (const patch of [{targetPlayerId: "p2"}, {targetPlayerId: "p9"}, {targetObservedAtMs: 10500},
+      {targetObservedAtMs: 12500}, {targetPlayerId: null}, {state: "sleeping"}, {state: "dead"}]) {
+      live.zombies = [{ ...active, ...patch }];
+      const [entity] = (await read()).live.zombies;
+      assert.equal(entity.targetPlayerId, undefined);
+      assert.equal(entity.targetObservedAtMs, undefined);
+    }
+    live = { ...live, zombies: [active], players: [{...roster[0], connected: false}, roster[1]] };
+    client.consume(await read());
+    assert.equal(frames.at(-1).record.objects[0].targetPlayerId, undefined);
     live = { ...live, zombies: [] };
     client.consume(await read()); assert.deepEqual(frames.at(-1).record.objects, [], "confirmed destroy removes old positions");
     for (const patch of [{ gameBuildId: "99999" }, { zombieProjectionVersion: 2 }, { zombies: [{ ...zombie, pos: [null, 0, 0] }] }]) {
@@ -1013,7 +1032,8 @@ test("new devices can recover completed recordings by entered code; absent codes
     assert.equal(value.active, null); assert.equal(value.history.length, 2);
     assert.ok(value.history.every(item => item.archiveAvailable && item.roomCode === "DRXPTJAB"));
     const absent = await lookupRoom(f, "DSVEHQAB"); assert.equal(absent.status, 200);
-    assert.deepEqual(await absent.json(), { roomCode: "DSVEHQAB", active: null, history: [], hasMore: false });
+    assert.deepEqual(await absent.json(), { roomCode: "DSVEHQAB", active: null, history: [], hasMore: false,
+      retention: { maxPerHost: 2, maxAgeDays: 7 } });
     assert.equal(f.calls.length, 2);
     assert.ok(f.calls.every(call => call.method === "GET" && call.path.startsWith("/api/v1/rooms/")), "no new capture or ticket is requested");
   } finally { await f.close(); }

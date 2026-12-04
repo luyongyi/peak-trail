@@ -1,3 +1,5 @@
+import { MAX_REPLAYS_PER_HOST, readReplayRetention } from "./replay-retention.js";
+
 const ROOT = "/api/packet-replay";
 const NAV_ROOT = "/api/navigation";
 const NAV_HISTORY_KEY = "peak-navigation:history";
@@ -145,7 +147,7 @@ export function capturePresentation(capture, { operator = true } = {}) {
     download: capture.status === "completed" && capture.archiveAvailable ? `${operator ? ROOT : NAV_ROOT}/replays/${capture.roomCode}/${capture.featureCode}/archive.zip` : null,
     rawDownload: operator && capture.status === "completed" ? `${ROOT}/replays/${capture.roomCode}/${capture.featureCode}/file` : null };
 }
-export function groupHistory(captures, now = Date.now()) {
+export function groupHistory(captures, now = Date.now(), maxPerHost = MAX_REPLAYS_PER_HOST) {
   const groups = new Map();
   const recordedAt = capture => Date.parse(capture.completedUtc ?? capture.startedUtc) || 0;
   for (const capture of [...captures].sort((a, b) => recordedAt(b) - recordedAt(a))) {
@@ -153,7 +155,7 @@ export function groupHistory(captures, now = Date.now()) {
     const key = capture.hostKey || `${capture.roomCode}.${capture.featureCode}`;
     if (!groups.has(key)) groups.set(key, { name: capture.hostName || "房主尚未识别", captures: [] });
     const group = groups.get(key);
-    if (group.captures.length < 2) group.captures.push(capture);
+    if (group.captures.length < maxPerHost) group.captures.push(capture);
   }
   return [...groups.values()];
 }
@@ -320,8 +322,9 @@ export class PacketRecorder {
       const first = activeCaptures[0] ?? null;
       if (Boolean(active) !== Boolean(first) || active && (active.roomCode !== first.roomCode ||
         active.featureCode !== first.featureCode || active.status !== first.status)) throw new RecorderError("upstream_invalid_response");
-      const history = value.history.map(parseCapture);
-      Object.assign(this.state, { active, activeCaptures, history, hasMore: value.hasMore, libraryLoaded: true });
+      const history = value.history.map(parseCapture), retention = readReplayRetention(value.retention);
+      if (!retention) throw new RecorderError("upstream_invalid_response");
+      Object.assign(this.state, { active, activeCaptures, history, retention, hasMore: value.hasMore, libraryLoaded: true });
       // A pending start must still be resolved with its original idempotency key.
       // Preserve the selected room as other rooms start, stop or finish.
       if (!this.pendingStart && this.state.capture) {
@@ -749,7 +752,7 @@ export function mountPacketRecorder(document, window) {
       row.append(info, select); activeList.append(row);
     }
     const history = byId("historyList"); history.replaceChildren();
-    const groups = groupHistory(state.history);
+    const groups = groupHistory(state.history, Date.now(), state.retention?.maxPerHost);
     byId("historyEmpty").hidden = groups.length > 0;
     byId("historyEmpty").textContent = state.libraryLoaded ? "暂时没有可下载的录像。结束录制后，录像会出现在这里。" : "正在读取录像…";
     byId("historyMore").hidden = !state.hasMore;
