@@ -591,6 +591,16 @@
       "mapSlot": 121,
       "sceneName": "Level_121",
       "nextChangeAtUtc": "2026-12-04T16:59:59.121Z"
+    },
+    {
+      "observedAtUtc": "2026-12-04T23:52:06.968Z",
+      "levelIndex": 538,
+      "apiVersion": "3.1",
+      "gameBuildId": "26542162",
+      "mapCount": 208,
+      "mapSlot": 122,
+      "sceneName": "Level_122",
+      "nextChangeAtUtc": "2026-12-05T16:59:59.968Z"
     }
   ]
 }
