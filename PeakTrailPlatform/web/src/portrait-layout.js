@@ -87,7 +87,7 @@ export function navigationPortraitObstacles(overlay) {
     if (top > 0) rects.push({ left: 0, right: origin.width, top: 0, bottom: top });
     if (bottom > 0) rects.push({ left: 0, right: origin.width, top: origin.height - bottom, bottom: origin.height });
   }
-  for (const control of panel.querySelectorAll("#watchPlayerNavigator, #playerHud, .camera-touch-controls")) {
+  for (const control of panel.querySelectorAll("#watchPlayerNavigator, #playerHud, .camera-touch-controls, .navigation-attack-feed")) {
     const rect = control.getBoundingClientRect();
     if (rect.width && rect.height) rects.push({ left: rect.left - origin.left, top: rect.top - origin.top,
       right: rect.right - origin.left, bottom: rect.bottom - origin.top });

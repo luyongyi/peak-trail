@@ -454,6 +454,42 @@ test("observed condor actions pass once per observation, preserve short attacks 
   live.condorActions = [attack]; live.gameBuildId = "unknown"; assert.equal((await read()).live.condorActions, undefined);
 });
 
+test("tongue starts and releases survive shared polls with eagle actions and keep private fields off the wire", async t => {
+  const frog = { id: 1, t: 100, objectId: "frog:18", playerId: "p1", activity: "tongue" };
+  const eagle = { id: 1, t: 90, objectId: "condor:775", playerId: "p1", activity: "swooping", pos: null };
+  let live = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", positionAuthority: "photon-character-hip",
+    frogActions: [{ ...frog, privateField: API_KEY, pos: [99, 99, 99] }], condorActions: [eagle] };
+  const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
+  t.after(() => f.close());
+  await f.login();
+  const read = async () => (await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json());
+  const snapshots = [], updates = [];
+  const client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`, onSnapshot: s => snapshots.push(s),
+    onWorld: u => updates.push(u.record) });
+  const first = await read();
+  assert.deepEqual(first.live.frogActions, [frog]);
+  client.consume(first); client.consume(first);
+  assert.equal(updates.length, 0);
+  const tongue = snapshots[0].snapshot.records.map(r => r.record).find(r => r.scope === "frog_target").upserts[0];
+  assert.deepEqual([tongue.objectId, tongue.actionTime, tongue.targetPlayerId, tongue.pos], ["tongue:frog:18", 100, "p1", null]);
+  live.frogActions.push({ ...frog, id: 2, t: 125, activity: "ended" });
+  live.condorActions.push({ ...eagle, id: 2, t: 120, activity: "carrying" });
+  client.consume(await read()); client.consume(await read());
+  assert.equal(updates.length, 2);
+  assert.equal(updates.find(r => r.scope === "condor_target").upserts[0].actionTime, 120);
+  assert.deepEqual(updates.find(r => r.scope === "frog_target").removed, ["tongue:frog:18"]);
+  for (const patch of [{ playerId: "p9" }, { objectId: "condor:18" }, { activity: "grounded" }, { t: 99000 }]) {
+    live.frogActions = [{ ...frog, ...patch }];
+    const invalid = await read();
+    assert.equal(invalid.live.frogActions, undefined);
+    assert.equal(invalid.live.condorActions.length, 2);
+  }
+  live = { ...live, sceneEpoch: 3, records: live.records.map(r => ({ ...r, sceneEpoch: 3 })), frogActions: [frog], condorActions: [] };
+  client.consume(await read());
+  assert.equal(snapshots.at(-1).snapshot.records.filter(r => r.record.scope === "frog_target").length, 1);
+  client.stop();
+});
+
 test("observed frogs require a fresh ground orientation and stale or held frogs clear only the frog layer", async t => {
   const frog = { objectId: "frog:15", pos: [2, 4, 8], rotation: [0, 0, 0, 1], positionTime: 11500 };
   let live = { ...LIVE, gameBuildId: "26542162", gameVersion: "3.1.0", positionAuthority: "photon-character-hip",

@@ -1,7 +1,7 @@
 import { tr } from './i18n.js';
 
 // World state is observation data, never inferred from player inventory events.
-const KINDS = new Set(['item', 'placed_object', 'mine', 'zombie', 'zombie_spawn', 'sleep_fog', 'spore_cloud', 'fog_safe_zone', 'condor_target', 'frog']);
+const KINDS = new Set(['item', 'placed_object', 'mine', 'zombie', 'zombie_spawn', 'sleep_fog', 'spore_cloud', 'fog_safe_zone', 'condor_target', 'frog', 'frog_target']);
 const vector = (value, n) => Array.isArray(value) && value.length === n && value.every(Number.isFinite) ? [...value] : null;
 const finite = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const range = (value) => finite(value) !== null && value >= 0 ? value : null;
@@ -19,6 +19,9 @@ export function normalizeWorldObject(value) {
     if (value.source !== 'photon-observed-condor' || !/^condor:[1-9]\d*$/.test(value.objectId)
       || typeof value.targetPlayerId !== 'string' || !value.targetPlayerId || value.targetPlayerId.length > 240
       || !['swooping', 'carrying'].includes(value.activity)) return null;
+  } else if (value.kind === 'frog_target') {
+    if (value.source !== 'photon-observed-frog' || !/^tongue:frog:[1-9]\d{0,9}$/.test(value.objectId)
+      || !/^p[1-9]\d{0,9}$/.test(value.targetPlayerId) || value.activity !== 'tongue') return null;
   } else if (!pos && !(isObservedZombie(value) && value.pos === null)) return null;
   return {
     ...value, objectId: value.objectId.slice(0, 240), kind: value.kind, pos,
@@ -37,8 +40,12 @@ export function normalizeWorldRecord(record, t) {
   const raw = record.type === 'world_snapshot' ? record.objects : record.upserts;
   if (!Array.isArray(raw)) return null;
   const scope = record.scope ?? null;
-  if (scope !== null && !['zombie', 'condor_target', 'frog'].includes(scope)) return null;
+  if (scope !== null && !['zombie', 'condor_target', 'frog', 'frog_target'].includes(scope)) return null;
   const objects = raw.map(normalizeWorldObject).filter(Boolean);
+  for (const object of objects) {
+    if (object.kind === 'condor_target' || object.kind === 'frog_target')
+      object.actionTime = range(object.actionTime) ?? t * 1000;
+  }
   if (scope && objects.some(object => object.kind !== scope)) return null;
   // A malformed full snapshot must not falsely remove all previously seen objects.
   return { t, scope, complete: record.type === 'world_snapshot' && record.complete === true && raw.length === objects.length,
@@ -96,6 +103,14 @@ export function worldObjectsAtTime(timeline, time) {
     while (low < high) { const mid = (low + high) >>> 1; if (samples[mid].t <= time) low = mid + 1; else high = mid; }
     const value = samples[low - 1]?.value;
     if (value?.kind === 'frog' && (time < value.positionTime / 1000 || time >= (value.positionTime + 2000) / 1000)) continue;
+    if (value?.kind === 'condor_target' || value?.kind === 'frog_target') {
+      // Caldera's serialized timers are 5 s for the dive and 20 s for the carry.
+      // The frog prefab allows 1 s of pull after windup (~2.45 s total when thrown).
+      // These upper bounds apply only if the native release was missed.
+      const elapsed = time - value.actionTime / 1000;
+      const limit = value.kind === 'frog_target' ? 4 : value.activity === 'carrying' ? 21 : 6;
+      if (elapsed < 0 || elapsed >= limit) continue;
+    }
     if (value) result.push(value);
   }
   return result;

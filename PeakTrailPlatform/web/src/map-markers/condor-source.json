@@ -1,0 +1,14 @@
+{
+  "gameBuildId": "26542162",
+  "renderer": { "file": "level4", "pathId": 555370, "type": "SkinnedMeshRenderer" },
+  "mesh": { "file": "sharedassets4.assets", "name": "Condor", "pathId": 4293, "sha256": "6dd0e2c8567146463577e175b4ff1f6eef6f322c7f06976f352f79f7e4f195ef" },
+  "bodyMaterial": { "file": "sharedassets4.assets", "name": "M_Condor", "pathId": 127, "sha256": "92987cc44fe87a42547909135ff3b208bc465237aa66538c6748fdb9691ba3de" },
+  "bodyTexture": { "file": "sharedassets4.assets", "name": "Condor-tex", "pathId": 277, "sha256": "86c06b54ebc9b72cfe72d2c01ae7dfa1f4010a034705c53b01abc46300505302" },
+  "eyesTexture": { "file": "sharedassets3.assets", "pathId": 573 },
+  "portraits": [
+    { "file": "condor-head.png", "bones": [2, 8], "sha256": "2ee87f5e58c9327f126d9ed8a01fce5e8fb22db9b27dea2dd76bca2958e9389b" },
+    { "file": "condor-wing.png", "bones": [9, 13], "sha256": "ce7800017558e991b7b73570d9cc7f621041b99bd9de5dffb7558b0aa647cd85" },
+    { "file": "condor-talons.png", "bones": [24, 37], "sha256": "6f89975c51427672c87efd691d4b56888d84544056930a95c8d5e5ffb26c05a3" }
+  ],
+  "render": "Orthographic bind-pose detail views with native textures, studio lighting and interpreted eye mask; inclusive bone ranges in renderer order."
+}

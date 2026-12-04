@@ -127,8 +127,36 @@ test("the zombie names its observed target, including after a switch or rewind",
     const label = renderer.entries.get(base.objectId).text.textContent;
     assert.equal(label.includes("Far"), name === "Far");
     assert.equal(label.includes("Near"), name === "Near");
+    assert.deepEqual(renderer.attackTargets.map(a => [a.kind, a.phase, a.targetName]), name ? [["zombie", "targeted", name]] : []);
   }
   renderer.dispose();
+});
+
+test("side alerts use recorded victims even outside the viewport and remove each attacker independently", () => {
+  const { renderer } = createHarness();
+  const frog = { kind: "frog_target", objectId: "tongue:frog:18", targetPlayerId: "p2",
+    source: "photon-observed-frog", activity: "tongue" };
+  const bird = { kind: "condor_target", objectId: "condor:755", targetPlayerId: "p1",
+    source: "photon-observed-condor", activity: "swooping" };
+  const delta = (t, scope, upserts, removed = []) => ({ t, scope, type: "world_delta", upserts, removed });
+  const trace = traceFixture([], [delta(1, frog.kind, [frog]), delta(2, bird.kind, [bird]),
+    delta(3, bird.kind, [{ ...bird, activity: "carrying" }]), delta(3.1, frog.kind, [], [frog.objectId]),
+    delta(4, bird.kind, [], [bird.objectId]), delta(5, frog.kind, [{ ...frog, targetPlayerId: "p9" }])]);
+  trace.participants = [{ id: "p1", nickname: "A" }, { id: "p2", nickname: "B" }, { id: "p9", isCollector: true }];
+  renderer.setData(trace, null, new THREE.Vector3());
+  function read(t) {
+    renderer.update(t, { bounds: { min: [100, 100, 100], max: [101, 101, 101] }, players: [] });
+    assert.equal(renderer.entries.size, 0);
+    return renderer.attackTargets.map(a => [a.kind, a.phase, a.targetName]);
+  }
+  assert.deepEqual(read(0.9), []);
+  assert.deepEqual(read(2), [["frog", "pulling", "B"], ["condor", "swooping", "A"]]);
+  assert.deepEqual(read(3), [["frog", "pulling", "B"], ["condor", "carrying", "A"]]);
+  assert.deepEqual(read(3.1), [["condor", "carrying", "A"]]);
+  assert.deepEqual(read(5), []);
+  assert.deepEqual(read(1), [["frog", "pulling", "B"]]);
+  renderer.dispose();
+  assert.deepEqual(renderer.attackTargets, []);
 });
 
 test("observed condors mark only their recorded live target, disappear on release, and follow a rewound playhead", () => {

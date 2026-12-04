@@ -1568,10 +1568,99 @@ button:disabled {
   content: ""; position: absolute; inset: -3px; border: 2px solid #ff674e;
   border-radius: 50%; box-shadow: 0 0 0 1px #321714;
 }
-.trail-player-labels.is-navigation [data-condor-alert]:not([data-edge])::after {
-  content: attr(data-condor-alert); position: absolute; bottom: calc(100% + 4px);
-  white-space: nowrap; padding: 2px 5px; border-radius: 4px;
-  color: white; background: #782a23; font: 600 11px/1.3 system-ui, sans-serif;
+.navigation-attack-feed {
+  position: absolute;
+  z-index: 5;
+  top: max(calc(env(safe-area-inset-top, 0px) + 60px), 23%);
+  right: calc(env(safe-area-inset-right, 0px) + clamp(10px, 2%, 26px));
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+  pointer-events: none;
+  user-select: none;
+}
+.navigation-attack-feed[hidden], .navigation-attack-recipient [hidden],
+.app-shell:not([data-workspace-mode="watch"]) .navigation-attack-feed,
+.app-shell.watch-airport .navigation-attack-feed,
+.viewport-panel:has(#watchEnded:not([hidden])) .navigation-attack-feed { display: none; }
+.navigation-attack-row {
+  display: grid;
+  grid-template-columns: 44px 29px 46px;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid #eee4b05c;
+  border-radius: 13px;
+  background: linear-gradient(115deg, #232d28f2, #172421f0);
+  box-shadow: 0 2px 7px #06101048;
+  animation: navigation-attack-arrive .18s ease-out both;
+}
+.navigation-attack-row img { display: block; object-fit: contain; }
+.navigation-attack-animal { width: 100%; height: 43px; }
+.navigation-attack-action {
+  width: 100%; height: 26px;
+  filter: drop-shadow(0 1px 1px #0008);
+}
+.navigation-attack-row[data-phase="swooping"] .navigation-attack-action {
+  transform: rotate(-18deg);
+  filter: brightness(0) saturate(100%) invert(84%) sepia(45%) saturate(325%) hue-rotate(356deg);
+}
+.navigation-attack-row[data-phase="carrying"] .navigation-attack-action {
+  animation: navigation-attack-grab .25s ease-out both;
+}
+.navigation-attack-row[data-phase="pulling"] .navigation-attack-action {
+  transform-origin: left center;
+  animation: navigation-attack-lick .24s ease-out both;
+}
+.navigation-attack-row[data-phase="targeted"] .navigation-attack-action {
+  animation: navigation-attack-bite .23s ease-out both;
+}
+.navigation-attack-recipient {
+  display: grid; grid-template-rows: 30px auto; justify-items: center;
+  align-items: center; min-width: 0;
+}
+.navigation-attack-head, .navigation-attack-initial { width: 32px; height: 30px; }
+.navigation-attack-initial {
+  display: grid; place-items: center; width: 26px; height: 26px;
+  border: 1px solid #e4d8a278; border-radius: 50%;
+  background: #344740; color: #fff2c9; font: 700 14px/1 system-ui, sans-serif;
+}
+.navigation-attack-name {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: #fff4d8; font: 600 10px/1.3 system-ui, sans-serif;
+}
+.navigation-attack-description {
+  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+@keyframes navigation-attack-arrive {
+  from { opacity: 0; transform: translateX(7px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes navigation-attack-grab {
+  from { transform: translateY(-4px) scale(1.12); }
+  to { transform: translateY(0) scale(1); }
+}
+@keyframes navigation-attack-lick {
+  from { transform: scaleX(.45); }
+  to { transform: scaleX(1); }
+}
+@keyframes navigation-attack-bite {
+  0% { transform: scale(.87, 1.2) rotate(-5deg); }
+  60% { transform: scale(1.1, .8) translateX(1px); }
+  100% { transform: scale(1); }
+}
+@media (max-width: 600px), (max-height: 480px) {
+  .navigation-attack-feed { gap: 3px; }
+  .navigation-attack-row { grid-template-columns: 34px 23px 38px; gap: 3px; padding: 3px 5px; border-radius: 10px; }
+  .navigation-attack-animal { height: 35px; }
+  .navigation-attack-action { height: 22px; }
+  .navigation-attack-recipient { grid-template-rows: 24px auto; }
+  .navigation-attack-head { width: 27px; height: 24px; }
+  .navigation-attack-initial { width: 21px; height: 21px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .navigation-attack-row, .navigation-attack-row[data-phase] .navigation-attack-action { animation: none; }
 }
 .trail-player-labels.is-navigation .trail-player-label[data-occluded="true"] .trail-player-portrait img {
   filter: drop-shadow(0 0 .65px #fff) drop-shadow(0 1px 1px #000);

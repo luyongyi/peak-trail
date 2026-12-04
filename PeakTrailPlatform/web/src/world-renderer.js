@@ -10,14 +10,26 @@ import { tr } from './i18n.js';
 
 const LABELS = { item: '掉落物', placed_object: '放置物', mine: '孢子地雷', zombie: '蘑菇僵尸', zombie_spawn: '僵尸生成点', sleep_fog: '昏睡雾', spore_cloud: '孢子云', fog_safe_zone: '灯光保护区' };
 
-function zombieStatusLabel(object, time, participants) {
+function observedAttack(object, time, participants) {
+  if (!object.targetPlayerId || object.active === false) return null;
+  let kind, phase;
+  if (object.kind === 'zombie' && object.source === 'photon-observed-zombie' && object.state === 'active'
+      && Number.isFinite(object.targetObservedAtMs) && object.targetObservedAtMs >= object.spawnTime
+      && object.targetObservedAtMs <= time * 1000 + 0.01) {
+    kind = 'zombie'; phase = 'targeted';
+  } else if (object.kind === 'condor_target' && object.source === 'photon-observed-condor') {
+    kind = 'condor'; phase = object.activity;
+  } else if (object.kind === 'frog_target' && object.source === 'photon-observed-frog') {
+    kind = 'frog'; phase = 'pulling';
+  } else return null;
+  const player = participants?.find(p => p.id === object.targetPlayerId && !p.isCollector && !p.isSpectator);
+  return player ? { sourceId: object.objectId, kind, phase, targetId: player.id, targetName: player.nickname || player.id } : null;
+}
+
+function zombieStatusLabel(object, attack) {
   if (object.state === 'sleeping') return tr('休眠', 'Sleeping');
   if (object.state !== 'active') return tr('状态待同步', 'State pending');
-  if (Number.isFinite(object.targetObservedAtMs) && object.targetObservedAtMs >= object.spawnTime
-      && object.targetObservedAtMs <= time * 1000 + 0.01) {
-    const target = participants?.find(player => player.id === object.targetPlayerId && !player.isCollector && !player.isSpectator);
-    if (target) return tr(`最近锁定 ${target.nickname || target.id}`, `Last targeted ${target.nickname || target.id}`);
-  }
+  if (attack) return tr(`最近锁定 ${attack.targetName}`, `Last targeted ${attack.targetName}`);
   return tr('已激活', 'Active');
 }
 
@@ -52,6 +64,7 @@ export class WorldRenderer {
     this.mapFog = null;
     this.fogState = { mode: 'unavailable', count: 0, note: '' };
     this.condorTargets = new Map();
+    this.attackTargets = [];
   }
 
   setMapFog(mapPack) {
@@ -71,6 +84,7 @@ export class WorldRenderer {
       for (const promise of this.templates.values()) void promise.then((template) => { if (template) disposeTree(template); });
       this.templates.clear();
       this.condorTargets.clear();
+      this.attackTargets.length = 0;
       disposeTree(this.effectRoot); this.effectsKey = '';
     }
     this.trace = trace; this.pack = pack; this.origin.copy(origin);
@@ -226,12 +240,16 @@ export class WorldRenderer {
     const fogState = mapFogStateAtTime(this.mapFog, this.trace?.worldTimeline, time, segment);
     const objects = [...recordedObjects, ...fogState.objects];
     this.condorTargets.clear();
+    this.attackTargets.length = 0;
     const visibleFog = objects.filter((object) => object.kind === 'sleep_fog'
       && worldObjectVisible(object) && worldObjectInBounds(object, bounds));
     this.fogState = { ...fogState, count: this.enabled ? visibleFog.length : 0 };
     const safeZones = objects.filter((object) => object.kind === 'fog_safe_zone' && worldObjectVisible(object) && object.radius > 0);
-    this.objects = objects.filter(object => object.source !== 'photon-observed-zombie' || worldObjectVisible(object));
+    this.objects = objects.filter(object => object.kind !== 'frog_target' && (object.source !== 'photon-observed-zombie' || worldObjectVisible(object)));
     for (const object of objects) {
+      const attack = this.enabled ? observedAttack(object, time, this.trace?.participants) : null;
+      if (attack) this.attackTargets.push(attack);
+      if (object.kind === 'frog_target') continue;
       if (object.kind === 'condor_target') {
         // The action identifies a scout, not the bird's coordinates. Attach
         // its cue to the live portrait, including when several heads overlap.
@@ -272,7 +290,7 @@ export class WorldRenderer {
       } else entry.group.scale.fromArray(object.scale);
       const distance = entry.warning ? ` · ${Math.round(entry.warning.distance)}m` : '';
       const name = ['item', 'placed_object', 'frog'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
-      const zombieState = observedZombie ? zombieStatusLabel(object, time, this.trace?.participants) : null;
+      const zombieState = observedZombie ? zombieStatusLabel(object, attack) : null;
       entry.text.textContent = object.authority === 'map-baseline'
         ? ''
         : `${name}${distance}${observedZombie ? ` · ${zombieState}` : enemy ? entry.warning?.active ? ' · 已激活' : ' · 预警' : ''}${object.statusEnabled === false ? ' · 昏睡关闭' : ''}`;

@@ -10,23 +10,26 @@ const MOVEMENTS = new Set(["rope", "climbing", "sprinting", "grounded", "off-gro
 const sequence = value => Number.isSafeInteger(value) && value >= 0;
 const inRange = (value, limit) => Number.isFinite(value) && Math.abs(value) <= limit;
 
-function readCondorActions(projection, manifest, after) {
-  const rows = projection.condorActions;
+function readAttackActions(rows, manifest, after, scope) {
   if (manifest?.gameBuildId !== "26542162" || !Array.isArray(rows) || rows.length > 256) return [];
   const participants = new Set(manifest.participants?.map(p => p.playerId));
   const changes = [];
+  const frog = scope === "frog_target";
+  const pattern = frog ? /^frog:[1-9][0-9]{0,9}$/ : /^condor:[1-9][0-9]{0,3}$/;
+  const phases = frog ? ["tongue", "ended"] : ["swooping", "carrying", "ended"];
   let previous = 0;
   for (const row of rows) {
     if (!sequence(row?.id) || row.id <= previous || !inRange(row.t, 1e12) || row.t < 0
-        || !participants.has(row.playerId) || !/^condor:[1-9][0-9]{0,3}$/.test(row.objectId)
-        || !["swooping", "carrying", "ended"].includes(row.activity)
-        || row.pos !== null && (!Array.isArray(row.pos) || row.pos.length !== 3 || !row.pos.every(n => inRange(n, 1e7)))) return [];
+        || !participants.has(row.playerId) || !pattern.test(row.objectId) || !phases.includes(row.activity)
+        || !frog && row.pos !== null && (!Array.isArray(row.pos) || row.pos.length !== 3 || !row.pos.every(n => inRange(n, 1e7)))) return [];
     previous = row.id;
     if (row.id <= after) continue;
     const ended = row.activity === "ended";
-    changes.push({ id: row.id, record: { type: "world_delta", scope: "condor_target", t: row.t,
-      upserts: ended ? [] : [{ kind: "condor_target", objectId: row.objectId, targetPlayerId: row.playerId,
-        pos: row.pos, activity: row.activity, source: "photon-observed-condor" }], removed: ended ? [row.objectId] : [] } });
+    // A frog's grounded pose and its tongue follow independent lifetimes.
+    const objectId = frog ? `tongue:${row.objectId}` : row.objectId;
+    changes.push({ id: row.id, record: { type: "world_delta", scope, t: row.t,
+      upserts: ended ? [] : [{ kind: scope, objectId, targetPlayerId: row.playerId, actionTime: row.t,
+        pos: frog ? null : row.pos, activity: row.activity, source: frog ? "photon-observed-frog" : "photon-observed-condor" }], removed: ended ? [objectId] : [] } });
   }
   return changes;
 }
@@ -91,6 +94,7 @@ export class PacketWatchClient {
     this.airportActive = false;
     this.worldFingerprint = null;
     this.condorCursor = 0;
+    this.frogActionCursor = 0;
     this.frogFingerprint = null;
   }
   movementAt(playerId, seconds, activeSegment) {
@@ -189,7 +193,9 @@ export class PacketWatchClient {
       this.epoch !== epoch || this.manifestKey !== manifestKey || lastSequence < this.seq ||
       this.seq > 0 && records.length > 0 && records[0].sequence > this.seq + 1);
     if (rebuild) this.movements.clear();
-    const actions = readCondorActions(projection, manifest, rebuild ? 0 : this.condorCursor);
+    const condorActions = readAttackActions(projection.condorActions, manifest, rebuild ? 0 : this.condorCursor, "condor_target");
+    const frogActions = readAttackActions(projection.frogActions, manifest, rebuild ? 0 : this.frogActionCursor, "frog_target");
+    const actions = [...condorActions, ...frogActions];
     const frogRecord = readGroundedFrogs(projection, manifest);
     const frogFingerprint = frogRecord && JSON.stringify(frogRecord.objects);
     if (manifest?.gameBuildId === "26542162" && Array.isArray(projection.movements) && projection.movements.length <= 1024) {
@@ -239,7 +245,8 @@ export class PacketWatchClient {
       } });
       this.worldFingerprint = fingerprint;
     } else this.worldFingerprint = null;
-    this.condorCursor = actions.at(-1)?.id ?? (rebuild ? 0 : this.condorCursor);
+    this.condorCursor = condorActions.at(-1)?.id ?? (rebuild ? 0 : this.condorCursor);
+    this.frogActionCursor = frogActions.at(-1)?.id ?? (rebuild ? 0 : this.frogActionCursor);
     this.frogFingerprint = frogFingerprint;
     if (airport) {
       const participants = new Set(airportParticipants.map(player => player.playerId));

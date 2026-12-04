@@ -56,6 +56,32 @@ test("zombie snapshots and condor actions have independent lifetimes; only a ful
   assert.equal(buildWorldTimeline(records).fogCaptured, true);
 });
 
+test("missed condor releases time out from the observed phase, including across a trimmed snapshot or rewind", () => {
+  const bird = { objectId: "condor:755", kind: "condor_target", targetPlayerId: "p2", source: "photon-observed-condor", activity: "swooping" };
+  const dive = buildWorldTimeline([delta(1, [bird])]);
+  assert.deepEqual(ids(dive, 6.99), [bird.objectId]);
+  assert.deepEqual(ids(dive, 7), []);
+  const carry = buildWorldTimeline([delta(1, [bird]), delta(2, [{ ...bird, activity: "carrying" }])]);
+  const retained = buildWorldTimeline([snapshot(12, worldObjectsAtTime(carry, 12))]);
+  for (const timeline of [carry, retained]) {
+    assert.deepEqual(ids(timeline, 23), []);
+    assert.equal(worldObjectsAtTime(timeline, 22.9)[0].activity, "carrying");
+  }
+});
+
+test("a missing frog release expires independently of the grounded icon and cannot restart on window trim", () => {
+  const frog = { objectId: "frog:15", kind: "frog", source: "photon-observed-frog", activity: "grounded",
+    pos: [1, 2, 3], rot: [0, 0, 0, 1], positionTime: 4000 };
+  const tongue = { objectId: "tongue:frog:15", kind: "frog_target", source: frog.source, activity: "tongue", targetPlayerId: "p2" };
+  const trace = buildWorldTimeline([delta(1, [tongue]), delta(4, [frog])]);
+  const trimmed = buildWorldTimeline([snapshot(4, worldObjectsAtTime(trace, 4))]);
+  for (const timeline of [trace, trimmed]) {
+    assert.deepEqual(ids(timeline, 4.99), [tongue.objectId, frog.objectId]);
+    assert.deepEqual(ids(timeline, 5), [frog.objectId]);
+  }
+  assert.deepEqual(ids(trace, 0.9), []);
+});
+
 test("duplicate unchanged observations are compacted and same-ID respawns retain history", () => {
   const timeline = buildWorldTimeline([snapshot(0, [object()]), snapshot(1, [object()]), delta(2, [], ["qa:item"]), delta(3, [object()])]);
   assert.equal(timeline.tracks.get("qa:item").length, 3);

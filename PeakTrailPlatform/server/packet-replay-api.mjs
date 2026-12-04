@@ -368,23 +368,27 @@ function observedZombies(raw) {
   return { zombieProjectionVersion: 1, zombies };
 }
 
-function observedCondorActions(raw, players) {
-  if (!Array.isArray(raw.condorActions) || raw.condorActions.length > 256 || !finite(raw.lastPacketSeconds, 1e9)) return {};
+function observedAttackActions(rows, lastPacketSeconds, players, pattern, phases, includePosition) {
+  if (!Array.isArray(rows) || rows.length > 256 || !finite(lastPacketSeconds, 1e9)) return undefined;
   const roster = new Set(players.map(p => p.playerId));
   const actions = [];
   let previous = 0;
-  for (const action of raw.condorActions) {
+  for (const action of rows) {
     if (!object(action) || !count(action.id) || action.id <= previous || !finite(action.t, 1e12)
-        || action.t < 0 || action.t > raw.lastPacketSeconds * 1000 + 0.01
-        || !/^condor:[1-9][0-9]{0,3}$/.test(action.objectId)
-        || !roster.has(action.playerId) || !["swooping", "carrying", "ended"].includes(action.activity)
-        || action.pos !== null && (!Array.isArray(action.pos) || action.pos.length !== 3
-          || !action.pos.every(n => finite(n, 1e7)))) return {};
+        || action.t < 0 || action.t > lastPacketSeconds * 1000 + 0.01
+        || !pattern.test(action.objectId) || !roster.has(action.playerId) || !phases.includes(action.activity)
+        || includePosition && action.pos !== null && (!Array.isArray(action.pos) || action.pos.length !== 3
+          || !action.pos.every(n => finite(n, 1e7)))) return undefined;
     actions.push({ id: action.id, t: action.t, objectId: action.objectId, playerId: action.playerId,
-      activity: action.activity, pos: action.pos });
+      activity: action.activity, ...(includePosition ? { pos: action.pos } : {}) });
     previous = action.id;
   }
-  return { condorActions: actions };
+  return actions;
+}
+
+function observedCondorActions(raw, players) {
+  return { condorActions: observedAttackActions(raw.condorActions, raw.lastPacketSeconds, players,
+    /^condor:[1-9][0-9]{0,3}$/, ["swooping", "carrying", "ended"], true) };
 }
 
 function observedFrogs(raw) {
@@ -480,7 +484,9 @@ function liveDto(value, room, feature, request) {
     && raw.projectionVersion === 1 && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip";
   return { capture, live: { sceneEpoch: raw.sceneEpoch, lastSequence: raw.lastSequence, records, manifest, ...motion,
     ...observedZombies(raw),
-    ...(auditedPose ? { ...observedCondorActions(raw, players), ...observedFrogs(raw) } : {}),
+    ...(auditedPose ? { ...observedCondorActions(raw, players), ...observedFrogs(raw),
+      frogActions: observedAttackActions(raw.frogActions, raw.lastPacketSeconds, players,
+        /^frog:[1-9][0-9]{0,9}$/, ["tongue", "ended"], false) } : {}),
     ...(movements.length ? { movements } : {}),
     ...(airport ? { airportParticipants: participants } : {}),
     ...((manifest || airport) && baselines.size && motion.delivery !== "delta" ? { appearanceBaselines: [...baselines.values()] } : {}),

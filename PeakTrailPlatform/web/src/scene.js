@@ -6,6 +6,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { loadGameGeometry, updateRecordedMineVisibility, updateMapFogSurfaceVisibility } from "./geometry-loader.js";
 import { layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits, projectNavigationPortrait, setPortraitEdge, navigationPortraitObstacles } from "./portrait-layout.js";
+import { createNavigationAttackFeed } from "./navigation-attack-feed.js";
 import { ReplayCamera, REPLAY_CAMERA_HELP } from "./replay-camera.js";
 import { chooseRecordedInteriorPose, isInteriorLayer } from "./camera-placement.js";
 import { WorldRenderer } from "./world-renderer.js";
@@ -305,6 +306,7 @@ export class TrailScene {
         this.canvas.dispatchEvent(new CustomEvent("cameramodechange", { detail: { mode, help: REPLAY_CAMERA_HELP } }));
       } });
     this.worldRenderer = new WorldRenderer(canvas);
+    this.attackFeed = createNavigationAttackFeed(canvas.parentElement);
     this.sourceWater = new SourceWaterRenderer();
     this.enclosureContext = new EnclosureContextRenderer({ THREE, disposeObject,
       loadGeometry: (layer, signal, build) => loadGameGeometry(layer, signal, build) });
@@ -493,6 +495,7 @@ export class TrailScene {
     if (this.trace !== trace) this.playerPortraits.clear();
     const samePacketRun = packetEpoch != null && this.packetEpoch === packetEpoch && trace?.manifest?.sessionId
       && this.trace?.manifest?.sessionId === trace.manifest.sessionId;
+    if (!samePacketRun && (this.trace !== trace || this.packetEpoch !== packetEpoch)) this.attackFeed?.update([]);
     if ((!samePacketRun && this.trace !== trace) || this.mapPack?.mapPackId !== mapPack?.mapPackId
         || this.packetEpoch !== packetEpoch) this.summitArrival = Infinity;
     this.packetEpoch = packetEpoch;
@@ -1050,6 +1053,7 @@ export class TrailScene {
   setPlayerPortrait(playerId, url) {
     if (url) this.playerPortraits.set(playerId, url);
     else this.playerPortraits.delete(playerId);
+    if (this.worldRenderer?.attackTargets?.some(attack => attack.targetId === playerId)) this.updateAttackFeed();
     const label = this.playerLabels.get(playerId);
     if (!label || label.url === (url || null)) return;
     label.url = url || null;
@@ -1058,6 +1062,12 @@ export class TrailScene {
     label.fallback.hidden = Boolean(url);
     if (url) label.image.src = url;
     else label.image.removeAttribute("src");
+  }
+
+  updateAttackFeed() {
+    if (!this.attackFeed) return;
+    const targets = this.isPacketNavigation ? this.worldRenderer.attackTargets : [];
+    this.attackFeed.update(targets.map(attack => ({ ...attack, portraitUrl: this.playerPortraits.get(attack.targetId) || null })));
   }
 
   rebuildPlayerLabels() {
@@ -1927,6 +1937,7 @@ export class TrailScene {
     this.worldRenderer.update(this.currentTime, { players: worldPlayers, heightScale: this.heightScale,
       segment: this.activeSegment,
       bounds: this.useMap && this.activeSegment !== null ? this.viewBounds() : null });
+    this.updateAttackFeed();
     this.itemEventOverlay?.setTime(this.currentTime, this.playerVisibility);
     updateRecordedMineVisibility(this.terrainRoot, this.worldRenderer.objects, this.trace?.events, this.currentTime);
     // The verified map sidecar identifies original fog surfaces even when a
@@ -2565,6 +2576,7 @@ export class TrailScene {
     this.followListeners = [];
     this.freeCamera.dispose();
     this.worldRenderer.dispose();
+    this.attackFeed?.dispose();
     this.itemEventOverlay?.dispose();
     this.communityOverlay?.dispose();
     this.mapLootOverlay?.dispose();
