@@ -5,7 +5,7 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { loadGameGeometry, updateRecordedMineVisibility, updateMapFogSurfaceVisibility } from "./geometry-loader.js";
-import { layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits } from "./portrait-layout.js";
+import { layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits, projectNavigationPortrait, setPortraitEdge, navigationPortraitObstacles } from "./portrait-layout.js";
 import { ReplayCamera, REPLAY_CAMERA_HELP } from "./replay-camera.js";
 import { chooseRecordedInteriorPose, isInteriorLayer } from "./camera-placement.js";
 import { WorldRenderer } from "./world-renderer.js";
@@ -1096,6 +1096,11 @@ export class TrailScene {
       name.textContent = participant.nickname || participant.id;
       label.title = name.textContent;
       label.append(portrait, name);
+      if (this.isPacketNavigation) {
+        const direction = document.createElement("i");
+        direction.className = "teammate-direction";
+        label.append(direction);
+      }
       this.labelOverlay.append(label);
       this.playerLabels.set(participant.id, { element: label, leader, image, fallback, url: null });
       this.setPlayerPortrait(participant.id, this.playerPortraits.get(participant.id));
@@ -1137,26 +1142,37 @@ export class TrailScene {
     const entries = [];
     for (const [id, label] of this.playerLabels) {
       const object = this.playerObjects.get(id);
-      let visible = Boolean(object?.group.visible && (this.isPacketNavigation ? object.marker.userData.replayVisible : object.marker.visible));
-      if (visible) {
+      const directionOnly = this.isPacketNavigation && object?.marker.userData.directionOnly;
+      if (object?.group.visible && (this.isPacketNavigation ? object.marker.userData.replayVisible || directionOnly : object.marker.visible)) {
         object.marker.getWorldPosition(this.labelWorldPosition);
         // Marker-local metres preserve the real separation, including ghost poses;
         // its parents may exaggerate height or mirror the rendered map.
         this.labelPosition.copy(this.labelWorldPosition).applyMatrix4(this.camera.matrixWorldInverse);
         const viewDepth = -this.labelPosition.z;
         const projectedSize = portraitScreenSize(viewDepth, height, this.camera);
-        const size = this.isPacketNavigation ? Math.max(22, projectedSize) : projectedSize;
-        this.labelPosition.applyMatrix4(this.camera.projectionMatrix);
-        const { x, y, z } = this.labelPosition;
-        // Navigation heads survive the follow camera's near clipping; terrain
-        // and the 3D marker may be clipped there, but the player's cue must not.
-        const inDepth = this.isPacketNavigation ? viewDepth > 0 && viewDepth <= this.camera.far : z >= -1 && z <= 1;
-        visible = Number.isFinite(x + y + z) && inDepth && Math.abs(x) < 1 && Math.abs(y) < 1;
-        if (visible) {
-          this.updatePlayerPortraitOcclusion(label, this.labelWorldPosition, viewDepth, now);
-          entries.push({ id, x: (x + 1) * width / 2, y: (1 - y) * height / 2,
-            pos: this.isPacketNavigation ? null : object.marker.position.toArray(), size, label });
-          continue;
+        if (this.isPacketNavigation) {
+          this.labelClipPosition ||= new THREE.Vector4();
+          const clip = this.labelClipPosition.copy(this.labelPosition).applyMatrix4(this.camera.projectionMatrix);
+          const edgeSize = 28;
+          const anchor = projectNavigationPortrait(clip.x, clip.y, clip.w, width, height, edgeSize,
+            directionOnly || viewDepth > this.camera.far);
+          if (anchor) {
+            if (anchor.edge) {
+              label.nextOcclusionCheck = 0;
+              if (label.occluded) { label.occluded = false; label.element.dataset.occluded = "false"; }
+            } else this.updatePlayerPortraitOcclusion(label, this.labelWorldPosition, viewDepth, now);
+            entries.push({ id, ...anchor, size: anchor.edge ? edgeSize : Math.max(22, projectedSize), label });
+            continue;
+          }
+        } else {
+          this.labelPosition.applyMatrix4(this.camera.projectionMatrix);
+          const { x, y, z } = this.labelPosition;
+          if (Number.isFinite(x + y + z) && z >= -1 && z <= 1 && Math.abs(x) < 1 && Math.abs(y) < 1) {
+            this.updatePlayerPortraitOcclusion(label, this.labelWorldPosition, viewDepth, now);
+            entries.push({ id, x: (x + 1) * width / 2, y: (1 - y) * height / 2,
+              pos: object.marker.position.toArray(), size: projectedSize, label });
+            continue;
+          }
         }
       }
       label.nextOcclusionCheck = 0;
@@ -1165,8 +1181,11 @@ export class TrailScene {
     }
 
     if (this.isPacketNavigation) {
-      for (const { id, label, size, left, top } of layoutNavigationPortraits(entries, { width, height })) {
+      const obstacles = entries.some(entry => entry.edge) ? navigationPortraitObstacles(this.labelOverlay) : [];
+      for (const placement of layoutNavigationPortraits(entries, { width, height, obstacles })) {
+        const { id, label, size, left, top } = placement;
         label.element.hidden = false;
+        setPortraitEdge(label.element, placement);
         const condor = this.worldRenderer?.condorTargets?.get(id);
         const alert = condor === "swooping" ? tr("秃鹰俯冲", "Condor diving")
           : condor === "carrying" ? tr("秃鹰抓起", "Carried by condor") : null;
@@ -1881,7 +1900,8 @@ export class TrailScene {
       const ghost = this.ghostMarkerAtTime(group.userData.playerId, this.currentTime, maxGap, blockingEvents);
       const markerState = ghost || sample;
       const latestLifecycle = lifecycleEvents.findLast((event) => event.t <= this.currentTime);
-      const isPresent = latestLifecycle?.type !== "leave";
+      const isPresent = latestLifecycle?.type !== "leave"
+        && (!this.isPacketNavigation || latestLifecycle?.type !== "join" || markerState?.t >= latestLifecycle.t);
       const life = latestLifeEventBefore(this.trace, group.userData.playerId, this.currentTime, MARKER_LIFE_EVENT_TYPES);
       if (!ghost && sample && this.currentTime - sample.t <= maxGap && isPresent && life?.type !== "death" && (this.playerVisibility.get(group.userData.playerId) ?? true)) worldPlayers.push(sample);
       const segmentMatches =
@@ -1890,6 +1910,10 @@ export class TrailScene {
       const spatiallyVisible = markerInDisplayBounds(markerState, displayBounds, this.activeSegment);
       marker.visible = Boolean(this.showMarkers && markerState && segmentMatches && isPresent && spatiallyVisible);
       marker.userData.replayVisible = marker.visible;
+      // Chapter selection filters geometry. A known teammate in another part
+      // of this same loaded scene can still provide a bearing on the map.
+      marker.userData.directionOnly = this.isPacketNavigation && this.showMarkers && !marker.visible && isPresent
+        && Boolean(markerState?.pos?.length === 3 && markerState.pos.every(Number.isFinite));
       marker.userData.ghost = Boolean(ghost);
       marker.userData.nativeGhostVisible = ghost?.nativeVisible ?? null;
       marker.userData.followable = Boolean(markerState && segmentMatches && isPresent

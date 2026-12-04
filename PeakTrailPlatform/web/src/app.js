@@ -667,6 +667,7 @@ const communityMapPanel = createCommunityMapPanel({
 });
 const mapLootPanel = createMapLootPanel({
   getContext: () => ({ enabled: state.workspaceMode !== "home" && state.usingCompatibleMap,
+    roomNavigation: state.workspaceMode === "watch" && state.watch.kind === "packet",
     mapPack: state.mapPack, layers: state.routeView?.layers || state.mapPack?.layers, stageIndex: state.selectedSegment }),
   getScene: () => viewer,
 });
@@ -1716,8 +1717,15 @@ async function applyWatchSnapshot(snapshot, trace) {
     // world. Keep terrain, origin, camera and manual chapter selection intact.
     // The independently polled world state arrives after this callback. Retain
     // its timeline through the resync so the buffered frame does not go empty.
-    const firstWorldTime = trace.worldRecords?.length ? Math.min(...trace.worldRecords.map(row => row.t)) : Infinity;
-    trace.worldRecords = [...(retained.worldRecords || []).filter(row => row.t < firstWorldTime), ...(trace.worldRecords || [])];
+    const incoming = trace.worldRecords || [], firstByScope = new Map();
+    for (const row of incoming) {
+      firstByScope.set(row.scope, Math.min(row.t, firstByScope.get(row.scope) ?? Infinity));
+    }
+    // An older condor action can be backfilled alongside the current frog
+    // snapshot. Neither supersedes a zombie wake-up from the same scene.
+    const previous = (retained.worldRecords || []).filter(row => row.t < (firstByScope.get(null) ?? Infinity)
+      && row.t < (firstByScope.get(row.scope) ?? Infinity));
+    trace.worldRecords = [...previous, ...incoming];
     finalizeLiveFlush(trace); trimWatchTrace(trace); finalizeLiveFlush(trace);
     // This is still the same selected trace. Keep pending exact-build avatar
     // asset loads attached; only an actual scene/session change invalidates them.

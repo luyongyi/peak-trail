@@ -231,7 +231,7 @@ export class PacketWatchClient {
     if (manifest && projection.zombieProjectionVersion === 1 && Array.isArray(projection.zombies) && projection.zombies.length <= 256
         && inRange(projection.lastPacketSeconds, 1e9) && projection.lastPacketSeconds >= 0) {
       const objects = projection.zombies.filter(item => item?.kind === "zombie" && typeof item.objectId === "string"
-        && item.source === "photon-observed-zombie" && Array.isArray(item.pos) && item.pos.length === 3 && item.pos.every(n => inRange(n, 1e7)))
+        && item.source === "photon-observed-zombie" && (item.pos === null || Array.isArray(item.pos) && item.pos.length === 3 && item.pos.every(n => inRange(n, 1e7))))
         .map(item => ({ ...item, active: true }));
       const fingerprint = JSON.stringify(objects);
       if (rebuild || fingerprint !== this.worldFingerprint) this.onWorld({ epoch, record: {

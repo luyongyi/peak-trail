@@ -269,6 +269,27 @@ test("a real recorded per-player segment still excludes another chapter even if 
   assert.equal(player(scene).marker.visible, false);
 });
 
+test("packet navigation keeps the bearing for an out-of-layer teammate until they leave, and requires a new pose after rejoin", () => {
+  const id = "synthetic-player";
+  const samples = [0, 8].map(t => ({ t, pos: [22, 3, 5], yaw: 0, segment: 2 }));
+  const scene = fixture({ samples, activeSegment: 1, events: [
+    { t: 3, type: "leave", playerId: id }, { t: 5, type: "join", playerId: id },
+  ] });
+  scene.trace.manifest.positionAuthority = "photon-character-hip";
+  scene.useMap = true; scene.origin.set(0, 0, 0);
+  scene.mapPack = { layers: [{ segment: 1, minX: 0, minY: 0, minZ: 0, maxX: 10, maxY: 10, maxZ: 10 }] };
+  scene.buildTracks();
+  const marker = player(scene).marker;
+  for (const [t, showDirection] of [[0, true], [2.9, true], [3, false], [5, false], [8, true]]) {
+    scene.setTime(t);
+    assert.equal(marker.userData.directionOnly, showDirection);
+    assert.equal(marker.visible, false);
+    assert.equal(marker.userData.followable, false);
+  }
+  scene.showMarkers = false; scene.setTime(8);
+  assert.equal(marker.userData.directionOnly, false);
+});
+
 test("near-camera markers hide and restore automatically without modifying any trail depth pass", () => {
   const scene = fixture(); scene.buildTracks(); scene.setTime(0.5);
   const { marker, line, outline, occludedLine } = player(scene), passes = [line, outline, occludedLine];

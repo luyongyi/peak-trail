@@ -18,9 +18,10 @@ function traceAt(t) {
 test("same-scene resync refreshes the window in place without replacing terrain or camera", async () => {
   for (const following of [true, false]) {
     const old = traceAt(8000), fresh = traceAt(12000);
-    appendLiveRecord(old, { type: "world_snapshot", t: 7900, complete: true, objects: [
-      { objectId: "z10125", kind: "zombie", pos: [1, 2, 3], state: "sleeping", source: "photon-observed-zombie" },
+    appendLiveRecord(old, { type: "world_snapshot", scope: "zombie", t: 7900, complete: true, objects: [
+      { objectId: "z10125", kind: "zombie", pos: [1, 2, 3], state: "active", source: "photon-observed-zombie" },
     ] });
+    appendLiveRecord(fresh, { type: "world_delta", t: 6000, scope: "condor_target", upserts: [], removed: ["condor:755"] });
     finalizeLiveFlush(old);
     old.lifeEventsByPlayer = new Map([["stale", []]]);
     const state = { trace: old, usingCompatibleMap: true, traceSelectionRevision: 3, currentTime: 7,
@@ -39,7 +40,7 @@ test("same-scene resync refreshes the window in place without replacing terrain 
     assert.equal(state.lastRenderSignature, "same-world");
     assert.equal(state.traceSelectionRevision, 3, "resync must preserve the selected scene's pending asset requests");
     assert.deepEqual(calls, ["refresh", following ? 11.7 : 7]);
-    assert.equal(worldObjectsAtTime(old.worldTimeline, 11.7)[0].objectId, "z10125", "buffered world survives same-scene resync");
+    assert.equal(worldObjectsAtTime(old.worldTimeline, 11.7)[0].revealed, true, "backfilled birds must retain earlier zombie activation");
     appendLiveRecord(old, { type: "world_snapshot", t: 12000, complete: true, objects: [] });
     finalizeLiveFlush(old);
     assert.deepEqual(worldObjectsAtTime(old.worldTimeline, 12), [], "confirmed empty world still removes the retained NPC");

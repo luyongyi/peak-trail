@@ -81,20 +81,34 @@ function deferred() {
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test("observed zombies remain visible outside player warning distance with explicit state and native portrait", () => {
+test("native zombie portrait appears on activation, persists without new poses and disappears immediately on death", () => {
   const { renderer } = createHarness();
-  for (const [state, label] of [["sleeping", "未激活"], ["active", "已激活"], ["unknown", "状态待同步"], ["dead", "已死亡"]]) {
-    const object = objectFixture({ objectId: "z10125", kind: "zombie", prefabName: "MushroomZombie",
-      source: "photon-observed-zombie", state, activity: state === "active" ? "chasing" : state,
-      warningRadius: 20, pos: [0, 0, 0] });
-    renderer.setData(traceFixture([object]), null, new THREE.Vector3());
-    renderer.update(0, { players: [{ pos: [1000, 0, 0] }] });
-    const entry = renderer.entries.get(object.objectId);
-    assert.equal(entry.warning, null); assert.equal(entry.group.visible, true);
-    assert.equal(entry.asset.iconUrl, MAP_LOOT_ZOMBIE_ICON_URL);
-    assert.ok(entry.text.textContent.includes(label));
-    assert.equal(entry.label.classList.contains("is-danger"), state === "active");
+  const base = objectFixture({ objectId: "z10125", kind: "zombie", prefabName: "MushroomZombie", spawnTime: 0,
+    source: "photon-observed-zombie", warningRadius: 20, pos: [0, 0, 0] });
+  const snap = (t, state, fields = {}) => ({ type: "world_snapshot", t, scope: "zombie", complete: true,
+    objects: [{ ...base, state, activity: state === "active" ? "chasing" : state, ...fields }] });
+  renderer.setData(traceFixture([], [snap(1, "sleeping"), snap(2, "unknown"), snap(3, "active"),
+    snap(4, "sleeping", { pos: [1, 2, 3] }), snap(5, "unknown", { pos: null }), snap(6, "dead", { pos: null }),
+    { type: "world_snapshot", t: 6.25, scope: "zombie", complete: true, objects: [] },
+    { type: "world_delta", t: 6.5, scope: "zombie", upserts: [], removed: [base.objectId] },
+    snap(7, "active", { pos: [9, 8, 7] }), snap(8, "sleeping", { spawnTime: 8000 }), snap(8.5, "active"),
+    snap(9, "active", { spawnTime: 8000 }),
+    { type: "world_snapshot", t: 10, scope: "zombie", complete: true, objects: [] }]), null, new THREE.Vector3());
+  for (const t of [1, 2, 6, 6.4, 6.8, 7, 8, 8.5, 10]) {
+    renderer.update(t, { players: [{ pos: [0, 0, 0] }] });
+    assert.equal(renderer.entries.size, 0); assert.equal(renderer.alerts.length, 0);
+    assert.equal(renderer.objects.length, 0);
   }
+  for (const t of [3, 4, 5, 9, 4]) {
+    renderer.update(t, { players: [{ pos: [1000, 0, 0] }] });
+    const entry = renderer.entries.get(base.objectId);
+    assert.equal(entry.group.visible, true); assert.equal(entry.warning, null);
+    assert.equal(entry.asset.iconUrl, MAP_LOOT_ZOMBIE_ICON_URL);
+    assert.deepEqual(entry.group.position.toArray(), t === 3 || t === 9 ? [0, 0, 0] : [1, 2, 3]);
+  }
+  renderer.update(6, { players: [{ pos: [1, 2, 3] }] });
+  assert.equal(renderer.alerts.length, 0);
+  for (const t of [2, 8, 10]) { renderer.update(t); assert.equal(renderer.entries.size, 0); }
   renderer.dispose();
 });
 test("observed condors mark only their recorded live target, disappear on release, and follow a rewound playhead", () => {

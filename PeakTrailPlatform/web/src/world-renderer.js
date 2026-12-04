@@ -218,7 +218,7 @@ export class WorldRenderer {
       && worldObjectVisible(object) && worldObjectInBounds(object, bounds));
     this.fogState = { ...fogState, count: this.enabled ? visibleFog.length : 0 };
     const safeZones = objects.filter((object) => object.kind === 'fog_safe_zone' && worldObjectVisible(object) && object.radius > 0);
-    this.objects = objects;
+    this.objects = objects.filter(object => object.source !== 'photon-observed-zombie' || worldObjectVisible(object));
     for (const object of objects) {
       if (object.kind === 'condor_target') {
         // The action identifies a scout, not the bird's coordinates. Attach
@@ -261,8 +261,8 @@ export class WorldRenderer {
       const distance = entry.warning ? ` · ${Math.round(entry.warning.distance)}m` : '';
       const name = ['item', 'placed_object', 'frog'].includes(object.kind) ? entry.asset.name : LABELS[object.kind];
       const zombieState = observedZombie ? {
-        sleeping: tr('未激活', 'Sleeping'), active: tr('已激活', 'Active'),
-        dead: tr('已死亡', 'Dead'), unknown: tr('状态待同步', 'State pending'),
+        sleeping: tr('休眠', 'Sleeping'), active: tr('已激活', 'Active'),
+        unknown: tr('状态待同步', 'State pending'),
       }[object.state || 'unknown'] : null;
       entry.text.textContent = object.authority === 'map-baseline'
         ? ''
@@ -311,11 +311,12 @@ export class WorldRenderer {
     const point = new THREE.Vector3();
     let count = 0;
     // Prewarned enemies are always prioritized over ordinary item labels.
-    const priority = entry => ['photon-observed-zombie', 'photon-observed-frog'].includes(entry.object.source) ? 2 : Number(Boolean(entry.warning));
+    const priority = entry => entry.object.source === 'photon-observed-zombie' ? 3 :
+      entry.object.source === 'photon-observed-frog' ? 2 : Number(Boolean(entry.warning));
     const sorted = [...this.entries.values()].sort((a, b) => priority(b) - priority(a));
     for (const entry of sorted) {
       entry.label.hidden = true;
-      if (!entry.group.visible || !this.enabled || count >= 36) continue;
+      if (!entry.group.visible || !this.enabled || (count >= 36 && entry.object.source !== 'photon-observed-zombie')) continue;
       const object = entry.object;
       if (object.authority === 'map-baseline') continue;
       const renderedZ = mirrorZ ? -(object.pos[2] - this.origin.z) : object.pos[2] - this.origin.z;

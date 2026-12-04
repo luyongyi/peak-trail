@@ -387,6 +387,12 @@ test("zombie presets default on only in their chapter and explain the horizontal
     assert.equal(f.elements.mapLootAnimalTypes.children[0].children[0].checked, true);
     assert.match(f.elements.mapLootStatus.textContent, /20 米水平参考/);
     assert.match(f.overlays.at(-1).markers.find(marker => marker.id === "zombie").warningNote, /三维距离、视线及朝向/);
+    f.context = { ...f.context, roomNavigation: true }; f.panel.sync();
+    assert.equal(f.elements.mapLootAnimalSection.hidden, true);
+    assert.ok(!f.overlays.at(-1).markers.some(marker => marker.id === "zombie"));
+    assert.doesNotMatch(f.elements.mapLootStatus.textContent, /20 米水平参考/);
+    f.context = { ...f.context, roomNavigation: false }; f.panel.sync();
+    assert.equal(f.elements.mapLootAnimalSection.hidden, false);
     setLocale("en", { persist: false });
     assert.equal(f.elements.mapLootAnimalTypes.children[0].children[2].textContent, "Mushroom zombie spawn");
     assert.match(f.elements.mapLootStatus.textContent, /Possible spawn.*20 m horizontal guide/);

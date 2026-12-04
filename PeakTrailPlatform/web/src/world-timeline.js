@@ -6,6 +6,7 @@ const vector = (value, n) => Array.isArray(value) && value.length === n && value
 const finite = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const range = (value) => finite(value) !== null && value >= 0 ? value : null;
 const dimensions = (value) => { const result = vector(value, 3); return result?.every((n) => n >= 0) ? result : null; };
+const isObservedZombie = object => object.kind === 'zombie' && object.source === 'photon-observed-zombie';
 
 export function normalizeWorldObject(value) {
   if (!value || typeof value.objectId !== 'string' || !value.objectId || !KINDS.has(value.kind)) return null;
@@ -18,7 +19,7 @@ export function normalizeWorldObject(value) {
     if (value.source !== 'photon-observed-condor' || !/^condor:[1-9]\d*$/.test(value.objectId)
       || typeof value.targetPlayerId !== 'string' || !value.targetPlayerId || value.targetPlayerId.length > 240
       || !['swooping', 'carrying'].includes(value.activity)) return null;
-  } else if (!pos) return null;
+  } else if (!pos && !(isObservedZombie(value) && value.pos === null)) return null;
   return {
     ...value, objectId: value.objectId.slice(0, 240), kind: value.kind, pos,
     rot: rot || [0, 0, 0, 1], scale: vector(value.scale, 3) || [1, 1, 1],
@@ -26,6 +27,7 @@ export function normalizeWorldObject(value) {
     activationRadius: range(value.activationRadius), warningRadius: range(value.warningRadius),
     prefabName: String(value.prefabName || ''), activity: String(value.activity || 'unknown'),
     source: String(value.source || 'recorded-world-observation'),
+    ...(isObservedZombie(value) ? { revealed: false } : {}),
   };
 }
 
@@ -58,12 +60,26 @@ export function buildWorldTimeline(records = []) {
     }
     for (const id of removed) {
       if (record.scope && alive.get(id)?.kind !== record.scope) continue;
+      // Keep a hidden lifetime boundary through native cleanup, so delayed
+      // updates cannot revive the same view before a genuinely new birth.
+      if (alive.get(id)?.zombie?.state === 'dead') continue;
       if (alive.delete(id)) append(id, record.t, null);
     }
-    for (const object of record.objects) {
+    for (let object of record.objects) {
+      if (isObservedZombie(object)) {
+        // View IDs can be reused in a scene. Only inherit observations from this birth.
+        const prior = alive.get(object.objectId)?.zombie;
+        if (prior && Number.isFinite(object.spawnTime) && Number.isFinite(prior.spawnTime) && object.spawnTime < prior.spawnTime) continue;
+        const sameBirth = prior && prior.spawnTime === object.spawnTime ? prior : null;
+        object = { ...object, revealed: object.revealed === true || object.state === 'active' || sameBirth?.revealed === true,
+          pos: object.pos ?? sameBirth?.pos ?? null,
+          positionTime: object.pos ? object.positionTime : sameBirth?.positionTime,
+          positionSource: object.pos ? object.positionSource : sameBirth?.positionSource };
+        if (sameBirth?.state === 'dead') object.state = 'dead';
+      }
       const fingerprint = JSON.stringify(object);
       if (alive.get(object.objectId)?.fingerprint !== fingerprint) {
-        alive.set(object.objectId, { kind: object.kind, fingerprint });
+        alive.set(object.objectId, { kind: object.kind, fingerprint, zombie: isObservedZombie(object) ? object : null });
         append(object.objectId, record.t, object);
       }
     }
@@ -86,6 +102,7 @@ export function worldObjectsAtTime(timeline, time) {
 }
 
 export function worldObjectVisible(object) {
+  if (isObservedZombie(object) && (!object.revealed || !object.pos || object.state === 'dead')) return false;
   return object.active !== false && !['held', 'inventory', 'stored', 'destroyed', 'inactive', 'exploded', 'spent', 'consumed'].includes(object.activity);
 }
 

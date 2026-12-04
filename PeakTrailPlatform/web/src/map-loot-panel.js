@@ -26,14 +26,18 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
     return tr(`随机预设点 · 红圈为 ${marker.warningRadius} 米水平参考；唤醒还取决于三维距离、视线及朝向。`,
       `Possible spawn · ${marker.warningRadius} m horizontal guide; waking also depends on 3D distance, line of sight and gaze.`);
   }
-  function apply() {
+  function stageMarkers(context) {
+    if (!source) return [];
+    const markers = lootForLayers(source.markers, context.layers || context.mapPack?.layers, context.stageIndex ?? null);
+    return context.roomNavigation ? markers.filter(marker => marker.type !== "animal-mushroom-zombie") : markers;
+  }
+  function apply(markers, key) {
     const context = getContext();
     const valid = context.enabled && source && context.mapPack?.mapPackId === source.mapPackId;
-    const key = `${getLocale()}|${context.stageIndex ?? "all"}|${(context.layers || context.mapPack?.layers || []).map(layer => layer.id).join(",")}`;
     if (source !== appliedSource || key !== appliedKey) {
       const colors = new Map((source?.types || []).map(type => [type.id, type.color]));
       const names = new Map((source?.types || []).map(type => [type.id, lootTypeName(type)]));
-      appliedMarkers = valid ? lootForLayers(source.markers, context.layers || context.mapPack.layers, context.stageIndex ?? null)
+      appliedMarkers = valid ? markers
         .map(marker => ({ ...marker, name: names.get(marker.type) || marker.name, color: colors.get(marker.type),
           warningNote: warningNote(marker) })) : [];
       appliedSource = source; appliedKey = key;
@@ -47,7 +51,7 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
     elements.mapLootMenu.hidden = !context.enabled || !context.mapPack;
     elements.mapLootEnabled.checked = enabled;
     elements.mapLootMenu.classList.toggle("has-markers", enabled && Boolean(source));
-    const markers = source ? lootForLayers(source.markers, context.layers || context.mapPack?.layers, context.stageIndex ?? null) : [];
+    const markers = stageMarkers(context);
     const counts = new Map();
     for (const marker of markers) counts.set(marker.type, (counts.get(marker.type) || 0) + 1);
     const visible = enabled ? markers.filter(marker => selected.has(marker.type)).length : 0;
@@ -67,7 +71,7 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
     elements.mapLootRetry.hidden = !error;
     elements.mapLootEnabled.disabled = !source;
     elements.mapLootAll.disabled = elements.mapLootNone.disabled = !source;
-    const nextRowKey = `${getLocale()}|${context.stageIndex ?? "all"}|${(context.layers || context.mapPack?.layers || []).map(layer => layer.id).join(",")}`;
+    const nextRowKey = `${getLocale()}|${Boolean(context.roomNavigation)}|${context.stageIndex ?? "all"}|${(context.layers || context.mapPack?.layers || []).map(layer => layer.id).join(",")}`;
     if (rowSource !== source || rowKey !== nextRowKey) {
       rowSource = source; rowKey = nextRowKey; typeInputs.clear();
       const chestRows = [], itemRows = [], animalRows = [];
@@ -100,7 +104,7 @@ export function createMapLootPanel({ getContext, getScene, root = document, load
     const animalCount = markers.filter(marker => marker.category === "animal").length;
     elements.mapLootAnimalSection.hidden = animalCount === 0;
     elements.mapLootAnimalCount.textContent = String(animalCount);
-    apply();
+    apply(markers, nextRowKey);
   }
   async function request(map) {
     controller?.abort(); const abort = controller = new AbortController();

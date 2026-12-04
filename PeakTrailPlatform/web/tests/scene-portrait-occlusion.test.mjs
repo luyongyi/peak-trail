@@ -4,12 +4,12 @@ import { readFile } from "node:fs/promises";
 import * as THREE from "../../vendor/three/0.180.0/build/three.module.js";
 import { FollowTerrainQuery } from "../src/follow-terrain.js";
 import { createSectionPlane } from "../src/section-plane.js";
-import { layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits } from "../src/portrait-layout.js";
+import { layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits, projectNavigationPortrait, setPortraitEdge, navigationPortraitObstacles } from "../src/portrait-layout.js";
 
 const source = (await readFile(new URL("../src/scene.js", import.meta.url), "utf8"))
   .replace(/^import .*;\r?\n/gm, "").replace("export class TrailScene", "class TrailScene");
-const TrailScene = new Function("THREE", "layoutPortraitLabels", "clusterPlayerEntries", "portraitScreenSize", "layoutNavigationPortraits", "tr", "formatNumber",
-  `${source}\nreturn TrailScene;`)(THREE, layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits, text => text, String);
+const TrailScene = new Function("THREE", "layoutPortraitLabels", "clusterPlayerEntries", "portraitScreenSize", "layoutNavigationPortraits", "projectNavigationPortrait", "setPortraitEdge", "navigationPortraitObstacles", "tr", "formatNumber",
+  `${source}\nreturn TrailScene;`)(THREE, layoutPortraitLabels, clusterPlayerEntries, portraitScreenSize, layoutNavigationPortraits, projectNavigationPortrait, setPortraitEdge, navigationPortraitObstacles, text => text, String);
 
 function element() {
   return { hidden: false, dataset: {}, style: { setProperty(key, value) { this[key] = value; } }, children: [],
@@ -77,15 +77,36 @@ test("oblique rays use the rendered near plane, not its radius or the restored c
   assert.equal(f.scene.camera.near, .1, "portrait checks never mutate the camera projection");
 });
 
-test("navigation heads inside near clipping survive but behind-camera, far and offscreen heads stay clipped", () => {
+test("navigation uses the same head on the edge behind camera, across the far plane and outside the frustum", () => {
   const f = fixture({ roots: [], near: 6 });
   const near = f.add("near", [0, 0, 9]), behind = f.add("behind", [0, 0, 11]);
   const far = f.add("far", [0, 0, -100]), outside = f.add("outside", [20, 0, 0]);
   f.scene.updatePlayerLabelPositions();
   assert.equal(near.element.hidden, false); assert.equal(near.occluded, false);
-  for (const label of [behind, far, outside]) assert.equal(label.element.hidden, true);
+  for (const label of [behind, far, outside]) assert.equal(label.element.hidden, false);
+  assert.equal(behind.element.dataset.edge, "bottom");
+  assert.equal(far.element.dataset.edge, "top");
+  assert.equal(outside.element.dataset.edge, "right");
+  assert.equal(near.element.dataset.edge, undefined);
+  f.scene.playerObjects.get("outside").marker.position.set(2, 0, 0);
+  f.scene.updatePlayerLabelPositions();
+  assert.equal(outside.element.hidden, false);
+  assert.equal(outside.element.dataset.edge, undefined);
+  assert.equal(f.scene.playerLabels.size, 4);
   const historical = fixture({ roots: [], packet: false, near: 6 }), old = historical.add("old", [0, 0, 9]);
   historical.scene.updatePlayerLabelPositions(); assert.equal(old.element.hidden, true, "historical layout keeps its previous depth rule");
+});
+
+test("a known player outside the current layer yields a bearing only while their position is available", () => {
+  const f = fixture({ roots: [] }), label = f.add("other", [-1, 0, 0]);
+  const object = f.scene.playerObjects.get("other");
+  Object.assign(object.marker.userData, { replayVisible: false, directionOnly: true });
+  f.scene.updatePlayerLabelPositions();
+  assert.equal(label.element.dataset.edge, "left"); assert.equal(label.element.hidden, false);
+  object.group.visible = false;
+  f.scene.updatePlayerLabelPositions(); assert.equal(label.element.hidden, true);
+  object.group.visible = true; object.marker.userData.directionOnly = false;
+  f.scene.updatePlayerLabelPositions(); assert.equal(label.element.hidden, true);
 });
 
 test("portrait checks reuse one terrain query and sample at most once per player per 100 ms", () => {

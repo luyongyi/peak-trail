@@ -71,7 +71,9 @@ test("3D airport player projection uses raw native XYZ without climbing origin/h
 });
 
 function dom() {
-  const make = () => ({ children: [], hidden: false, style: {}, classList: { toggle() {} }, ownerDocument: { createElement: () => make() },
+  const make = () => ({ children: [], hidden: false, dataset: {},
+    style: { setProperty(key, value) { this[key] = value; }, removeProperty(key) { delete this[key]; } },
+    setAttribute(key, value) { this[key] = value; }, classList: { toggle() {} }, ownerDocument: { createElement: () => make() },
     append(...nodes) { this.children.push(...nodes); }, replaceChildren() { this.children = []; },
     remove() { this.removed = true; }, removeAttribute(name) { delete this[name]; }, clientWidth: 928, clientHeight: 1160 });
   return make();
@@ -91,6 +93,37 @@ test("no-WebGL fallback displays an observed player and stale portrait requests 
   await Promise.resolve();
   assert.equal(root.hidden, true); assert.equal(root.children.length, 0);
   assert.equal(old.children[0].src, undefined);
+});
+
+test("airport floor points to teammates beyond the panned plan and restores their original portraits on return", () => {
+  const root = dom(), overlay = createAirportPlayers(root, { now: () => 0 });
+  root.clientWidth = 390; root.clientHeight = 700;
+  const participants = [...roster, { playerId: "p2", nickname: "B" }, { playerId: "p3", nickname: "C" }];
+  const positions = (t, a, b, c) => [observation(t, a), { playerId: "p2", t, pos: b }, { playerId: "p3", t, pos: c }];
+  overlay.update(update({ participants, samples: positions(1, [46, 1, 100], [-36, 1, 100], [-39, 1, 100]) }));
+  overlay.focus("p1");
+  overlay.render(null, true, true, true);
+  const [a, b, c] = root.children;
+  assert.equal(a.dataset.edge, undefined);
+  assert.equal(b.dataset.edge, "right"); assert.equal(c.dataset.edge, "right");
+  assert.notEqual(b.style.transform, c.style.transform);
+  assert.equal(b.hidden, false); assert.equal(c.hidden, false);
+  assert.equal(b.children[3].className, "teammate-direction");
+  overlay.update(update({ reset: false, participants, samples: positions(2, [46, 1, 100], [44, 1, 102], [35, 1, 98]) }));
+  overlay.render(null, true, true, true);
+  assert.equal(root.children.length, 3);
+  assert.equal(root.children[1], b); assert.equal(b.dataset.edge, undefined);
+  assert.equal(root.children[2], c); assert.equal(c.dataset.edge, undefined);
+});
+
+test("3D airport reports an offscreen or behind-camera teammate on the correct side and keeps in-view heads in place", () => {
+  const camera = new PerspectiveCamera(60, 1, .1, 200);
+  camera.position.set(0, 0, 0); camera.lookAt(0, 0, -1); camera.updateMatrixWorld();
+  assert.equal(projectAirportPosition([-10, 0, -1], camera, 600, 600).edge, "left");
+  assert.equal(projectAirportPosition([10, 0, 1], camera, 600, 600).edge, "right");
+  assert.equal(projectAirportPosition([0, 0, -300], camera, 600, 600).edge, "top");
+  const center = projectAirportPosition([0, 0, -10], camera, 600, 600);
+  assert.equal(center.edge, null); assert.equal(center.x, 300); assert.equal(center.y, 300);
 });
 
 test("empty polls and a new packet cannot rewind the displayed airport position", () => {

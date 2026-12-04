@@ -1,8 +1,53 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutPortraitLabels, clusterPlayerEntries, GROUP_RADIUS_METERS, portraitScreenSize, layoutNavigationPortraits } from "../src/portrait-layout.js";
+import { layoutPortraitLabels, clusterPlayerEntries, GROUP_RADIUS_METERS, portraitScreenSize, layoutNavigationPortraits, projectNavigationPortrait } from "../src/portrait-layout.js";
 
 const viewport = { width: 640, height: 480 };
+
+test("edge bearings keep left/right across the eye plane and meet the viewport at the target's pixel angle", () => {
+  const project = (x, y, w) => projectNavigationPortrait(x, y, w, 800, 400);
+  assert.deepEqual(project(.5, .5, 2), { x: 500, y: 150, edge: null, angle: 0 });
+  for (const w of [-2, 0, 2]) {
+    const nearRight = project(3, .3, w);
+    assert.equal(nearRight.edge, "right");
+    assert.ok(nearRight.x < 800 && nearRight.y < 200);
+    assert.ok(Math.abs((nearRight.y - 200) / (nearRight.x - 400) + .05) < 1e-12);
+    assert.equal(project(-3, 0, w).edge, "left");
+    assert.equal(project(1, -3, w).edge, "bottom");
+  }
+  assert.equal(project(0, 0, -2).edge, "bottom");
+  assert.equal(project(0, 0, 0), null);
+  assert.equal(project(NaN, 0, -2), null);
+  assert.equal(projectNavigationPortrait(0, 0, 1, 0, 400), null);
+});
+
+test("edge stacks fit along their own side on a phone, preserve each bearing and avoid the teammate controls", () => {
+  const width = 390, height = 340, obstacle = { left: 100, top: 6, right: 290, bottom: 60 };
+  const entries = ["d", "a", "c", "b"].map(id => ({ id, size: 28, ...projectNavigationPortrait(0, 4, 1, width, height) }));
+  entries.push({ id: "left", size: 28, ...projectNavigationPortrait(-4, 4, 1, width, height) });
+  const options = { width, height, obstacles: [obstacle] };
+  const placed = layoutNavigationPortraits(entries, options);
+  assert.deepEqual(layoutNavigationPortraits([...entries].reverse(), options), placed);
+  const top = placed.filter(entry => entry.id !== "left");
+  assert.equal(top.length, 4);
+  assert.ok(top.every(entry => entry.edge === "top" && entry.angle === -90 && entry.top > 60));
+  assertSeparated(top.map(entry => ({ ...entry, width: entry.size, height: entry.size })));
+  assertInside(placed.map(entry => ({ ...entry, width: entry.size, height: entry.size })), { width, height });
+  const side = ["b", "a"].map(id => ({ id, size: 28, ...projectNavigationPortrait(-4, 0, 1, width, height) }));
+  assertSeparated(layoutNavigationPortraits(side, options).map(entry => ({ ...entry, width: 28, height: 28 })));
+});
+
+test("a phone notch and a home-indicator strip keep corner cues on the correct side", () => {
+  const width = 844, height = 390;
+  const obstacles = [{ left: 0, right: 60, top: 0, bottom: height },
+    { left: 0, right: width, top: height - 34, bottom: height }, { left: 0, right: width, top: 0, bottom: 14 }];
+  const top = { id: "top", size: 28, x: 28, y: 26, edge: "top", angle: -150 };
+  const bottom = { id: "side", size: 28, x: 26, y: height - 26, edge: "left", angle: 132 };
+  const [a, b] = layoutNavigationPortraits([top, bottom], { width, height, obstacles });
+  assert.equal(a.edge, "top"); assert.equal(b.edge, "left");
+  assert.ok(a.left > 60 && a.left < width / 2 && a.top >= 14 && a.top < height / 2);
+  assert.ok(b.left > 60 && b.left < width / 2 && b.top > height / 2 && b.top + 28 < height - 34);
+});
 
 test("navigation leaves naturally overlapping heads at their individual map positions", () => {
   const entries = [{ id: "p1", x: 60, y: 110, size: 24 }, { id: "p2", x: 70, y: 110, size: 24 }];

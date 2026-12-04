@@ -1,7 +1,9 @@
 import { normalizeAppearance } from "./protocol.js";
 import { headAppearanceFingerprint, renderHeadPreview } from "./avatar-renderer.js";
+import { layoutNavigationPortraits, navigationPortraitObstacles, projectNavigationPortrait, setPortraitEdge } from "./portrait-layout.js";
 
 const validPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isFinite);
+const PORTRAIT_SIZE = 40;
 
 /** Airport observations are independent of climbing manifests and map origins. */
 export function mergeAirportPlayers(previous, update) {
@@ -49,11 +51,9 @@ export function projectAirportPosition(pos, camera, width, height) {
   // Airport GLB already uses source Unity world coordinates. Applying the
   // climbing terrain's origin subtraction / Z reflection here would misplace players.
   const view = transform([...pos, 1], camera.matrixWorldInverse.elements);
-  if (view[2] >= 0) return null;
-  const clip = transform(view, camera.projectionMatrix.elements), w = clip[3];
-  const x = clip[0] / w, y = clip[1] / w, z = clip[2] / w;
-  if (![x, y, z].every(Number.isFinite) || z < -1 || z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return null;
-  return { x: (x + 1) * width / 2, y: (1 - y) * height / 2 };
+  const clip = transform(view, camera.projectionMatrix.elements);
+  const clippedDepth = clip[2] < -clip[3] || clip[2] > clip[3];
+  return projectNavigationPortrait(clip[0], clip[1], clip[3], width, height, PORTRAIT_SIZE, clippedDepth);
 }
 
 // The native bake has +X right; the airport's default 3D view has +X left.
@@ -76,7 +76,9 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
         const element = document.createElement("div"), image = document.createElement("img"), fallback = document.createElement("span"), name = document.createElement("span");
         element.className = "airport-player"; image.alt = ""; image.hidden = true;
         fallback.className = "airport-player-fallback"; name.className = "airport-player-name";
-        element.append(image, fallback, name); root.append(element);
+        const direction = document.createElement("i");
+        direction.className = "teammate-direction"; direction.setAttribute("aria-hidden", "true");
+        element.append(image, fallback, name, direction); root.append(element);
         labels.set(player.id, label = { element, image, fallback, name, fingerprint: null });
       }
       label.element.title = player.nickname || player.id;
@@ -132,12 +134,24 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
         controls.target.fromArray(focus);
         camera.updateMatrixWorld();
       }
+      const edgeEntries = [];
       for (const [id, label] of labels) {
         const pos = airportPositionAt(players.get(id), time);
-        const point = pos && (fallback ? projectAirportPlan(pos, width, height)
-          : viewer?.camera && projectAirportPosition(pos, viewer.camera, width, height));
+        const floor = pos && fallback && projectAirportPlan(pos, width, height);
+        const point = floor
+          ? projectNavigationPortrait(2 * (floor.x + panX) / width - 1, 1 - 2 * (floor.y + panY) / height, 1, width, height, PORTRAIT_SIZE)
+          : pos && !fallback && viewer?.camera && projectAirportPosition(pos, viewer.camera, width, height);
         label.element.hidden = !point;
-        if (point) label.element.style.transform = `translate(${point.x + panX}px, ${point.y + panY}px)`;
+        if (!point) continue;
+        setPortraitEdge(label.element, point);
+        if (point.edge) edgeEntries.push({ ...point, id, size: PORTRAIT_SIZE });
+        else label.element.style.transform = `translate(${point.x}px, ${point.y}px)`;
+      }
+      if (edgeEntries.length) {
+        const viewport = { width, height, obstacles: navigationPortraitObstacles(root) };
+        for (const point of layoutNavigationPortraits(edgeEntries, viewport)) {
+          labels.get(point.id).element.style.transform = `translate(${point.left + PORTRAIT_SIZE / 2}px, ${point.top + PORTRAIT_SIZE / 2}px)`;
+        }
       }
     },
     clear() { players.clear(); labels.clear(); root.replaceChildren(); root.hidden = true; pack = null; latest = 0; playhead = 0; focusId = null; },

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiveTrace, appendLiveRecord, finalizeLiveFlush, tracePlayerStateAtTime } from "../src/protocol.js";
 import { trimWatchTrace } from "../src/watch-window.js";
-import { worldObjectsAtTime } from "../src/world-timeline.js";
+import { worldObjectsAtTime, worldObjectVisible } from "../src/world-timeline.js";
 
 const manifest = { schemaVersion: 1, sessionId: "session", sceneName: "Level_1",
   coordinateSpace: "unity-world-meters", identityMode: "session-player-id", timeUnit: "milliseconds" };
@@ -36,6 +36,22 @@ test("world state is compacted into a boundary snapshot instead of forgetting st
   finalizeLiveFlush(trace); trimWatchTrace(trace); finalizeLiveFlush(trace);
   assert.equal(trace.worldRecords[0].t, 80);
   assert.equal(worldObjectsAtTime(trace.worldTimeline, 90)[0].objectId, "rope");
+});
+
+test("live window compaction keeps activated zombies and cannot resurrect a confirmed death", () => {
+  const trace = createLiveTrace(manifest);
+  const zombie = { objectId: "z1005", spawnTime: 1000, kind: "zombie", source: "photon-observed-zombie", pos: [1, 2, 3] };
+  const upsert = (t, state) => appendLiveRecord(trace, { type: "world_snapshot", scope: "zombie", t, complete: true,
+    objects: [{ ...zombie, state }] });
+  upsert(1000, "active"); upsert(2000, "sleeping");
+  appendLiveRecord(trace, { type: "sample", t: 200000, playerId: "p1", pos: [0, 1, 2] });
+  finalizeLiveFlush(trace); trimWatchTrace(trace); finalizeLiveFlush(trace);
+  assert.deepEqual(worldObjectsAtTime(trace.worldTimeline, 200).filter(worldObjectVisible).map(o => o.objectId), [zombie.objectId]);
+  upsert(201000, "dead");
+  appendLiveRecord(trace, { type: "world_snapshot", scope: "zombie", t: 212000, complete: true, objects: [] });
+  appendLiveRecord(trace, { type: "sample", t: 400000, playerId: "p1", pos: [0, 1, 2] });
+  finalizeLiveFlush(trace); trimWatchTrace(trace); upsert(401000, "active"); finalizeLiveFlush(trace);
+  assert.deepEqual(worldObjectsAtTime(trace.worldTimeline, 401).filter(worldObjectVisible), []);
 });
 
 test("dense event and sample bursts have hard caps as well as a time window", () => {
