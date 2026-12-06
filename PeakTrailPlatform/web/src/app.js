@@ -651,8 +651,8 @@ const watchChrome = createWatchChrome({
   groups: [
     { slot: $("watchMenuCamera"), controls: [$("followHud"), $("watchCamera")] },
     { slot: $("watchMenuLayers"), controls: [document.querySelector(".viewport-layer-actions"), $("itemEventsToggle")] },
-    { slot: $("watchMenuSharing"), controls: [$("watchShare"), $("watchShareLink")] },
-    { slot: $("watchMenuSystem"), controls: [document.querySelector(".top-actions > [data-language-toggle]"), $("backToGate")] },
+    { slot: $("watchMenuSystem"), controls: [$("watchShare"), $("watchShareLink"),
+      document.querySelector(".top-actions > [data-language-toggle]"), $("backToGate")] },
   ],
   onClosePanel: kind => kind === "players" ? toggleWatchPlayers(false) : toggleWatchReplay(false),
 });
@@ -1623,7 +1623,8 @@ function updateWatchStatus() {
   $("watchEndedJoin").textContent = tr("重新进房", "Enter another room");
   elements.appShell?.classList.toggle("watch-empty", empty);
   $("watchCamera").hidden = empty;
-  if (!packet) $("watchNextPlayer").disabled = empty;
+  $("watchNextPlayer").hidden = packet;
+  $("watchNextPlayer").disabled = empty;
   $("watchTimebar").hidden = empty;
   $("watchMenuLayers").hidden = empty;
   $("watchReplay").disabled = empty;
@@ -3001,6 +3002,8 @@ elements.backToGate.addEventListener("click", () => {
     state.traceCollection = state.replayCollection;
     const url = new URL(location.href);
     url.searchParams.delete("watch");
+    url.searchParams.delete("capture");
+    url.searchParams.delete("operator");
     history.replaceState(null, "", url);
   }
   elements.importMenu.open = false;
@@ -3090,7 +3093,6 @@ function syncRoomPlayerNavigator() {
     button.disabled = !player;
     if (button.title !== hint) { button.title = hint; button.setAttribute("aria-label", hint); }
   }
-  $("watchNextPlayer").disabled = !adjacentPlayer(selection, 1);
 }
 
 function stepRoomPlayer(direction) {
@@ -3344,8 +3346,7 @@ $("watchAllPlayers").addEventListener("click", () => { viewer?.setFollowTarget(n
 $("watchPreviousTeammate").addEventListener("click", () => stepRoomPlayer(-1));
 $("watchNextTeammate").addEventListener("click", () => stepRoomPlayer(1));
 $("watchNextPlayer").addEventListener("click", () => {
-  if (state.watch.kind === "packet") stepRoomPlayer(1);
-  else viewer?.cycleFollowTarget();
+  viewer?.cycleFollowTarget();
   watchChrome.closeMenu(true);
 });
 $("watchPlayers").addEventListener("click", () => { toggleWatchPlayers(); $("watchClosePlayers").focus(); });

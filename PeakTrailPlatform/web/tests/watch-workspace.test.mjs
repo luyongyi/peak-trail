@@ -235,6 +235,7 @@ test('waiting UI explains airport preparation without showing a map, replay wind
   assert.equal(f.$('watchTimeStatus').textContent, '');
   state.watch.trace = makeTrace(); state.watch.awaitingRun = false; state.watch.status = 'live'; api.updateWatchStatus();
   assert.equal(f.classes.has('watch-empty'), false); assert.equal(f.$('watchCamera').hidden, false);
+  assert.equal(f.$('watchNextPlayer').hidden, false, 'legacy viewers keep the player switch in their menu');
 });
 
 test('packet navigation distinguishes joining, confirmed terminal and departure', () => {
@@ -254,6 +255,8 @@ test('packet navigation distinguishes joining, confirmed terminal and departure'
   assert.equal(f.classes.has('watch-airport'), true, 'a polling reconnect keeps the observed airport and player positions visible');
   Object.assign(watch, { connection: 'connected', trace: makeTrace() }); api.updateWatchStatus();
   assert.equal(f.classes.has('watch-airport'), false);
+  assert.equal(f.$('watchCamera').hidden, false);
+  assert.equal(f.$('watchNextPlayer').hidden, true, 'room navigation already has the on-map player arrows');
 });
 
 test('waiting does not request a wake lock, while activated live playback retains the existing policy', () => {

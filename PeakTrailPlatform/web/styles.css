@@ -3343,21 +3343,22 @@ body:has(.app-shell[data-workspace-mode="watch"]) { overflow: hidden; }
 .app-shell[data-workspace-mode="watch"] #watchMenu[open] > summary { border-color: var(--accent); color: var(--accent-strong); }
 .app-shell[data-workspace-mode="watch"] .watch-menu-panel {
   position: fixed; z-index: 50; top: calc(var(--watch-header-height) + 6px); right: max(8px, env(safe-area-inset-right, 0px));
-  display: grid; gap: 8px; width: min(320px, calc(100vw - 16px));
+  display: grid; gap: 5px; width: min(320px, calc(100vw - 16px));
   max-height: calc(100dvh - var(--watch-header-height) - 14px - env(safe-area-inset-bottom, 0px));
   overflow: auto; overscroll-behavior: contain; padding: 8px; border: 1px solid var(--line-strong); border-radius: 12px;
   background: #101b19fa; box-shadow: 0 12px 40px #0008; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
 }
 .app-shell[data-workspace-mode="watch"] #watchMenu:not([open]) > .watch-menu-panel,
 .app-shell[data-workspace-mode="watch"] #watchMenu [hidden] { display: none; }
-.app-shell[data-workspace-mode="watch"] .watch-menu-group { display: grid; gap: 5px; min-width: 0; }
-.app-shell[data-workspace-mode="watch"] #watchMenuSharing,
+.app-shell[data-workspace-mode="watch"] .watch-menu-group { display: grid; gap: 4px; min-width: 0; }
+.app-shell[data-workspace-mode="watch"] .watch-menu-group:not(:has(> :not([hidden]))) { display: none; }
+.app-shell[data-workspace-mode="watch"] #watchMenuLayers,
 .app-shell[data-workspace-mode="watch"] #watchMenuSystem { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.app-shell[data-workspace-mode="watch"] .watch-menu-group:empty { display: none; }
-.app-shell[data-workspace-mode="watch"] .watch-menu-group + .watch-menu-group { padding-top: 8px; border-top: 1px solid var(--line); }
-.app-shell[data-workspace-mode="watch"] .watch-menu-group > .button,
-.app-shell[data-workspace-mode="watch"] .watch-menu-group > .language-toggle {
-  width: 100%; min-height: 44px; justify-content: flex-start; padding: 8px 10px; font-size: 12px; white-space: normal; text-align: left;
+.app-shell[data-workspace-mode="watch"] #watchMenuSystem:has(#watchShareLink[hidden]),
+.app-shell[data-workspace-mode="watch"] .watch-camera:has(#watchNextPlayer[hidden]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.app-shell[data-workspace-mode="watch"] #watchMenuCapture { border-top: 1px solid var(--line); padding-top: 6px; }
+#watchMenu .watch-menu-group > :is(.button, .language-toggle) {
+  width: 100%; min-width: 0; min-height: 44px; justify-content: flex-start; padding: 6px 8px; font-size: 12px; white-space: normal; text-align: left;
 }
 .watch-menu-group > .watch-stop-button { color: var(--danger); }
 .watch-stop-button svg { flex: 0 0 16px; height: 16px; fill: currentColor; }
@@ -3440,12 +3441,11 @@ body:has(.app-shell[data-workspace-mode="watch"]) { overflow: hidden; }
 .navigation-supply-status { margin-top: 10px; }
 .navigation-supply-status[data-state="sent"] { color: #305f38; font-weight: 700; }
 .navigation-supply-status[data-state="error"] { color: #833c24; }
-.app-shell[data-workspace-mode="watch"] .watch-camera,
-.app-shell[data-workspace-mode="watch"] .watch-menu-panel .viewport-layer-actions {
-  position: static; inset: auto; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+.app-shell[data-workspace-mode="watch"] .watch-menu-panel .viewport-layer-actions { display: contents; }
+.app-shell[data-workspace-mode="watch"] .watch-camera {
+  position: static; inset: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px;
   width: 100%; max-width: none; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none;
 }
-.app-shell[data-workspace-mode="watch"] .watch-camera { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .app-shell[data-workspace-mode="watch"] .watch-camera button { width: 100%; min-width: 0; text-align: left; white-space: normal; }
 .app-shell[data-workspace-mode="watch"] .follow-hud {
   position: static; inset: auto; grid-column: 1 / -1; width: 100%; max-width: none; transform: none; justify-content: flex-start;
@@ -3506,10 +3506,11 @@ body:has(.app-shell[data-workspace-mode="watch"]) { overflow: hidden; }
   .app-shell.watch-players-open .player-hud { display: none; }
 }
 .app-shell[data-workspace-mode="watch"] .watch-menu-panel .map-loot-menu { position: static; min-width: 0; }
+.app-shell[data-workspace-mode="watch"] .watch-menu-panel .map-loot-menu[open] { grid-column: 1 / -1; }
 .app-shell[data-workspace-mode="watch"] .watch-menu-panel .free-camera-button,
 .app-shell[data-workspace-mode="watch"] .watch-menu-panel .facade-control,
 .app-shell[data-workspace-mode="watch"] .watch-menu-panel .map-loot-menu > summary {
-  min-height: 44px; justify-content: flex-start; text-align: left; padding: 8px 10px; font-size: 12px;
+  width: 100%; min-width: 0; min-height: 44px; justify-content: flex-start; text-align: left; padding: 6px 8px; font-size: 12px; white-space: normal;
 }
 .app-shell[data-workspace-mode="watch"] .watch-menu-panel .map-loot-pop {
   position: static; inset: auto; width: 100%; min-width: 0; max-height: min(340px, calc(100dvh - var(--watch-header-height) - 76px));

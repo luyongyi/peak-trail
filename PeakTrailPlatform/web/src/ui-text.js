@@ -187,7 +187,6 @@ export const UI_TEXT_PAIRS = Object.freeze([
   ["天底结局区域插画", "NADIR ending illustration"],
   ["PEAK Trail 首页", "PEAK Trail home"],
   ["今日轮换", "Today's rotation"],
-  ["返回模式选择", "Return home"],
   ["地图浏览与玩家路线视图", "Map and player routes"],
   ["箱子、固定物品与水豚的光柱标记", "Marker beams for luggage, fixed items, and capybaras"],
   ["地图标记筛选", "Map marker filters"],

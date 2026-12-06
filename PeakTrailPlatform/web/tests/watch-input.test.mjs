@@ -123,20 +123,28 @@ test('resolved code enters the existing watch flow and resets the join UI', asyn
   assert.equal(f.$('watchJoinButton').disabled, false);
 });
 
-test('leaving a watch session clears its code and copy confirmation before another session starts', () => {
-  let stops = 0, chromeResets = 0, supplyResets = 0, airportClears = 0;
+test('returning home from the map closes the viewer and clears the room link without requesting a collector exit', () => {
+  let clientStops = 0, chromeResets = 0, supplyResets = 0, airportClears = 0, home = 0;
   const nodes = new Map();
+  const backToGate = new EventTarget();
+  const location = new URL('https://example.test/index.html?capture=CAAAAAAA.00000000000000000001&operator=1&watch=' + id + '&lang=en');
+  const history = { replaceState(_state, _title, url) { location.href = new URL(url, location).href; } };
   const state = { traceSelectionRevision: 1, watch: { active: true, code: 'ABCD', copiedUntil: 99999,
-    client: { stop() { stops++; } }, trace: {}, timer: 7 } };
-  const ports = { state, setPlaying() {}, clearInterval() {}, syncWakeLock() {}, watchChrome: { reset() { chromeResets++; } },
+    client: { stop() { clientStops++; } }, trace: {}, timer: 7 } };
+  const ports = { state, location, history, showGate() { home++; }, fetch() { assert.fail('Returning home cannot send a request to the collector'); },
+    setPlaying() {}, clearInterval() {}, syncWakeLock() {}, watchChrome: { reset() { chromeResets++; } },
     packetStop: { update() {} }, navigationSupply: { update() { supplyResets++; } },
     airportPlayers: { clear() { airportClears++; } },
     liveCameraController: { suspend() {} }, viewer: null,
-    elements: { timeline: {}, appShell: { classList: { remove() {} } } },
+    elements: { backToGate, importMenu: {}, timeline: {}, appShell: { classList: { remove() {} } } },
     $: id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); } };
-  const source = app.match(/^function stopWatch\([^]*?^\}/m)[0];
-  new Function(...Object.keys(ports), source + '\nstopWatch();')(...Object.values(ports));
-  assert.equal(stops, 1);
+  const stopWatch = app.match(/^function stopWatch\([^]*?^\}/m)[0];
+  const backHandler = app.match(/^elements.backToGate.addEventListener\("click", \(\) => \{[^]*?^\}\);/m)[0];
+  new Function(...Object.keys(ports), stopWatch + '\n' + backHandler)(...Object.values(ports));
+  backToGate.dispatchEvent(new Event('click'));
+  assert.equal(home, 1);
+  assert.equal(location.search, '?lang=en', 'reloading the homepage must not reopen the room');
+  assert.equal(clientStops, 1);
   assert.equal(chromeResets, 1);
   assert.equal(supplyResets, 1);
   assert.equal(airportClears, 1);
