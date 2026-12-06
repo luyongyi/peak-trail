@@ -633,8 +633,7 @@ let itemEventPanel, communitySnapshot = null;
 const packetStop = createPacketStop({
   group: $("watchMenuCapture"), button: $("watchStopCapture"), buttonLabel: $("watchStopLabel"), menu: $("watchMenu"),
   dialog: $("watchStopDialog"), form: $("watchStopForm"), title: $("watchStopTitle"), description: $("watchStopDescription"),
-  authorization: $("watchStopAuthorization"), codeLabel: $("watchStopCodeLabel"), code: $("watchStopCode"),
-  status: $("watchStopStatus"), cancel: $("watchStopCancel"), confirm: $("watchStopConfirm"), translate: tr,
+  status: $("watchStopStatus"), cancel: $("watchStopCancel"), confirm: $("watchStopConfirm"), onAccepted: updateWatchStatus,
 });
 const navigationSupply = createNavigationSupply({
   menu: $("watchMenu"),
@@ -1633,7 +1632,7 @@ function updateWatchStatus() {
     : { waiting: watchText("等待主播入图"), live: watchText("直播中"), reconnecting: watchText("主播重连中"),
     ended: watch.awaitingRun ? watchText("等待已结束") : watchText("直播已结束") };
   const text = watch.connection === "unauthorized" ? watch.operator ? tr("管理员会话已过期", "Administrator session expired") : tr("请检查导航链接", "Check the navigation link")
-    : packet && watch.captureStatus === "stopping" ? tr("正在停止采集", "Stopping capture")
+    : packet && (watch.captureStatus === "stopping" || packetStop.leaving) ? watchText("Peak_Map 正在退出房间")
     : packetWaiting ? joined ? tr("Peak_Map 已加入房间", "Peak_Map joined the room") : tr("正在加入房间", "Joining the room")
     : watch.connection === "waiting" ? tr("等待本局关卡", "Waiting for the current map")
     : watch.connection === "error" ? watch.kind === "packet" ? tr("无法打开导航", "Navigation unavailable") : watchText("无法打开直播")

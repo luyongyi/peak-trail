@@ -815,9 +815,19 @@ export function createPacketReplayApi(options = {}) {
           if (navigationLimited(req)) { fail(res, 429, "rate_limited"); return true; }
           await proxy(req, res, `/replays/${room}/${feature}/downloaded`, { body: { sha256: body.sha256 }, downloadReceipt: true }); return true;
         }
-        const match = rawPath.slice(NAVIGATION.length).match(/^\/(captures|replays)\/([A-P][A-Z0-9]{5}|[A-P][A-Z][A-Z2-9]{6})\/([A-F0-9]{20})(\/live|\/archive\.zip)?$/);
+        const match = rawPath.slice(NAVIGATION.length).match(/^\/(captures|replays)\/([A-P][A-Z0-9]{5}|[A-P][A-Z][A-Z2-9]{6})\/([A-F0-9]{20})(\/live|\/archive\.zip|\/leave)?$/);
         if (match) {
           const [, kind, room, feature, tail = ""] = match;
+          if (kind === "captures" && tail === "/leave") {
+            if (req.method !== "POST") { fail(res, 405, "method_not_allowed"); return true; }
+            if (!sameOrigin(req)) { fail(res, 403, "forbidden_origin"); return true; }
+            if (!CURRENT_ROOM.test(room) || Number(req.headers["content-length"] ?? 0) > 0 || req.headers["transfer-encoding"]) {
+              fail(res, 400, "invalid_request"); return true;
+            }
+            if (navigationLimited(req)) { fail(res, 429, "rate_limited"); return true; }
+            // The collector atomically stops this exact session, even if the room code has since been reused.
+            await proxy(req, res, `/captures/${room}/${feature}/stop`, { room, feature }); return true;
+          }
           const live = kind === "captures" && tail === "/live", status = kind === "captures" && tail === "";
           const zip = kind === "replays" && tail === "/archive.zip";
           if (req.method !== "GET" || !live && !status && !zip) { fail(res, 405, "method_not_allowed"); return true; }

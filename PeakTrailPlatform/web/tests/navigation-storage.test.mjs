@@ -63,8 +63,8 @@ test("capacity is read without blocking navigation and pauses while the page is 
   assert.equal(timers.size, 0);
 });
 
-test("navigation displays capacity beneath the room form as a live status", async () => {
+test("the room form is followed by the Lone Wolf badge and the live capacity status", async () => {
   const html = await readFile(new URL("../record.html", import.meta.url), "utf8");
   assert.match(html, /src="\.\/src\/navigation-storage\.js"/);
-  assert.match(html, /<form id="navigationForm">[\s\S]*?<\/form>\s*<div[^>]*id="navigationStorage" role="status" hidden/);
+  assert.match(html, /<form id="navigationForm">(?:(?!<\/form>)[\s\S])*<\/form>\s*<details class="lone-wolf-note">(?:(?!<\/details>)[\s\S])*<\/details>\s*<div[^>]*id="navigationStorage" role="status" hidden/);
 });

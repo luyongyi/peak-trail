@@ -63,3 +63,14 @@ test("a fresh page contains no recorded rooms and keeps session identity out of 
   assert.match(css, /safe-area-inset-bottom/);
   assert.match(guide, /viewport-fit=cover/);
 });
+
+test("room entry shows the Lone Wolf badge and its version-specific character count rule", async () => {
+  const note = record.match(/<\/form>\s*<details class="lone-wolf-note">([\s\S]*?)<\/details>/)?.[1];
+  assert.ok(note);
+  assert.match(note, /<summary>[\s\S]*?使用导航不影响独狼徽章判定[\s\S]*?<\/summary>/);
+  assert.match(note, /PEAK 3\.1\.0[\s\S]*?TestWonRun\(\)[\s\S]*?Character\.AllCharacters\.Count == 1/);
+  const src = note.match(/<img[^>]* src="(\.\/src\/badges\/[\w-]+\.jpg)"/)?.[1];
+  assert.ok(src);
+  const icon = await readFile(new URL(`../${src}`, import.meta.url));
+  assert.equal(icon.readUInt16BE(0), 0xffd8);
+});

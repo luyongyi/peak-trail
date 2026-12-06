@@ -858,6 +858,70 @@ test("public navigation starts with a room code and exposes only the exact recor
   } finally { await f.close(); }
 });
 
+test("a map visitor can dismiss only the selected navigation session, including after a room code is reused", async t => {
+  const room = SNAPSHOT.roomCode, next = "FEDCBA9876543210FEDC";
+  const path = feature => `/captures/${room}/${feature}`;
+  const captures = new Map([[FEATURE, "recording"]]);
+  const f = await fixture((req, res, call) => {
+    assert.equal(req.method, "POST");
+    const feature = req.url.split("/")[5];
+    assert.equal(req.url, "/api/v1" + path(feature) + "/stop");
+    assert.equal(call.headers.authorization, `Bearer ${API_KEY}`);
+    assert.equal(call.headers.cookie, undefined);
+    assert.equal(call.body, "");
+    if (!captures.has(feature)) return write(res, 404, { code: "capture_not_found" });
+    if (captures.get(feature) !== "completed") captures.set(feature, "stopping");
+    const status = captures.get(feature);
+    write(res, status === "completed" ? 200 : 202, { ...SNAPSHOT, featureCode: feature, status, private: API_KEY });
+  });
+  t.after(() => f.close());
+  const leave = async feature => {
+    const response = await fetch(f.base + "/api/navigation" + path(feature) + "/leave", { method: "POST", headers: { origin: f.base } });
+    return [response.status, await response.json()];
+  };
+  for (let i = 0; i < 2; i++) {
+    const [status, capture] = await leave(FEATURE);
+    assert.equal(status, 202);
+    assert.equal(capture.featureCode, FEATURE);
+    assert.equal(capture.status, "stopping");
+    assert.ok(!JSON.stringify(capture).includes(API_KEY));
+  }
+  captures.set(FEATURE, "completed");
+  captures.set(next, "recording");
+  const [status, ended] = await leave(FEATURE);
+  assert.equal(status, 200);
+  assert.equal(ended.featureCode, FEATURE);
+  assert.equal(ended.status, "completed");
+  assert.equal(captures.get(next), "recording");
+  assert.equal((await leave("00000000000000000000"))[0], 404);
+  assert.equal(f.calls.length, 4);
+});
+
+test("visitor leave requires a same-origin bodyless POST to a current room and exact feature", async t => {
+  const f = await fixture((req, res) => write(res, 202, { ...SNAPSHOT, status: "stopping" }), { navigationStartsPerMinute: 1 });
+  t.after(() => f.close());
+  const base = f.base + "/api/navigation", path = `/captures/${SNAPSHOT.roomCode}/${FEATURE}/leave`;
+  for (const [suffix, method, headers, body, status] of [
+    [path, "GET", {}, undefined, 405],
+    [path, "POST", {}, undefined, 403],
+    [path, "POST", { origin: "https://foreign.invalid" }, undefined, 403],
+    [path + "?room=another", "POST", { origin: f.base }, undefined, 400],
+    [path, "POST", { origin: f.base }, "unexpected", 400],
+    [path.replace(SNAPSHOT.roomCode, "DRXPTJ"), "POST", { origin: f.base }, undefined, 400],
+    [path.replace(FEATURE, "short"), "POST", { origin: f.base }, undefined, 404],
+    [path.replace("captures", "replays"), "POST", { origin: f.base }, undefined, 405],
+    [path.replace("/leave", "/stop"), "POST", { origin: f.base }, undefined, 404],
+  ]) {
+    assert.equal((await fetch(base + suffix, { method, headers, body })).status, status);
+  }
+  assert.equal(f.calls.length, 0);
+  const options = { method: "POST", headers: { origin: f.base } };
+  assert.equal((await fetch(base + path, options)).status, 202);
+  assert.equal((await fetch(base + path, options)).status, 429);
+  assert.equal((await f.send(path.replace("/leave", "/stop"), options)).status, 401);
+  assert.equal(f.calls.length, 1);
+});
+
 test("multiple visitors attach to one active feature while a recycled room has a separate history identity", async () => {
   const nextFeature = "FEDCBA9876543210FEDC";
   let activeFeature = FEATURE, first = true;
