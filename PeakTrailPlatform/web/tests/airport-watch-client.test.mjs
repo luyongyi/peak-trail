@@ -37,3 +37,20 @@ test("airport rejects invalid rosters before callbacks and excludes observations
   assert.deepEqual(updates[0].records, []); assert.deepEqual(updates[0].samples, []);
   client.stop();
 });
+
+test("airport distinguishes same-scene roster snapshots from committed sequence rollbacks", () => {
+  const updates = [];
+  const client = new PacketWatchClient({ captureId: id, onAirport: value => updates.push(value) });
+  const snapshot = (lastSequence, lastMotionSequence, fields = {}) => client.consume(payload({
+    lastSequence, lastMotionSequence, records: [], motion: [], ...fields,
+  }));
+  snapshot(10, 30);
+  snapshot(10, 30, { airportParticipants: [] });
+  snapshot(11, 31);
+  snapshot(11, 20);
+  snapshot(8, 20);
+  snapshot(1, 1, { sceneEpoch: 4 });
+  assert.deepEqual(updates.map(update => update.reset), Array(6).fill(true));
+  assert.deepEqual(updates.map(update => update.rewind), [false, false, false, true, true, false]);
+  client.stop();
+});

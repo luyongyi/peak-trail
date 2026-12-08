@@ -1840,6 +1840,10 @@ function flushWatch() {
 
 async function applyPacketWaitingSnapshot(snapshot) {
   const watch = state.watch;
+  // A fresh packet window for this airport only updates the roster and poses.
+  // Rebuilding the empty climbing scene here also reframes the airport camera.
+  if (snapshot.airportModelAvailable && watch.airportModelAvailable && watch.epoch === snapshot.epoch
+      && !watch.trace && state.lastRenderSignature === "watch-empty") return;
   liveCameraController.suspend(viewer);
   const revision = ++state.traceSelectionRevision;
   ++state.mapRequestRevision;

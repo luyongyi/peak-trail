@@ -66,6 +66,21 @@ test("watch snapshot asynchronously loading an old map cannot replace a newer pu
   assert.deepEqual(state.trace.participants.map(p => p.id), ["new"]);
 });
 
+test("an airport data resync keeps its viewport while a new scene epoch resets it", async () => {
+  const state = { watch: { active: true, trace: null, epoch: 2, airportModelAvailable: true },
+    traceSelectionRevision: 5, mapRequestRevision: 4, lastRenderSignature: "watch-empty" };
+  let frames = 0, resets = 0;
+  const api = functions(["applyPacketWaitingSnapshot"], { state,
+    viewer: { setFollowTarget() { resets++; } }, renderData: async () => { frames++; },
+    clearAutomaticMap: async () => {}, resetSegmentNavigation() {}, updateTraceUI() {}, updateMapUI() {},
+    updateWatchStatus() {}, elements: { appShell: { classList: { remove() {} } } } });
+  await api.applyPacketWaitingSnapshot({ epoch: 2, airportModelAvailable: true });
+  assert.deepEqual([state.traceSelectionRevision, frames, resets], [5, 0, 0]);
+  await api.applyPacketWaitingSnapshot({ epoch: 3, airportModelAvailable: true });
+  assert.deepEqual([state.traceSelectionRevision, frames, resets], [6, 1, 1]);
+  assert.equal(state.watch.epoch, 3);
+});
+
 test("live time-follow is separate from paused replay and does not depend on the disabled legacy feature", () => {
   const trace = makeTrace();
   const state = { trace, watch: { active: true, trace, following: true, status: "live" }, live: {} };

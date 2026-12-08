@@ -405,23 +405,31 @@ test("unknown build and Airport never invent a level map manifest", async () => 
 
 test("audited Airport poses reach a separate player channel without inventing a climbing map", async () => {
   let live = { ...LIVE, sceneName: "Airport", gameBuildId: "26542162", gameVersion: "3.1.0",
-    positionAuthority: "photon-character-hip" };
+    positionAuthority: "photon-character-hip", delivery: "snapshot", lastMotionSequence: 1,
+    motion: [["p1", null, [[1, 233, 1.1, 2, 3, 60]]]] };
   const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
   try {
-    await f.login();
-    const value = await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json();
-    assert.equal(value.live.manifest, null);
-    assert.deepEqual(value.live.airportParticipants, [{ playerId: "p1", nickname: "房主" }]);
     const updates = [], snapshots = [];
     const client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`,
       onAirport: value => updates.push(value), onSnapshot: value => snapshots.push(value) });
+    const poll = async () => (await fetch(f.base + client.endpoint())).json();
+    const value = await poll();
+    assert.equal(value.live.manifest, null);
+    assert.deepEqual(value.live.airportParticipants, [{ playerId: "p1", nickname: "房主" }]);
     client.consume(value);
     assert.equal(snapshots[0].manifest, null);
     assert.deepEqual(updates[0].records.find(row => row.type === "sample").pos, [1, 2, 3]);
+    assert.deepEqual(updates[0].samples.map(s => s.t), [.233]);
     assert.equal(updates[0].participants.length, 1);
     assert.ok(!JSON.stringify(updates).includes("private-user-id"));
-    live = { ...live, positionAuthority: "unknown" };
-    const unknown = await (await f.send(`/captures/DRXPTJAB/${FEATURE}/live`)).json();
+    live = { ...live, delivery: "delta", baseSequence: 10, baseMotionSequence: 1, lastMotionSequence: 3,
+      records: [], motion: [["p1", null, [[2, 266, 1.2, 2, 3, 60], [3, 299, 1.3, 2, 3, 60]]]] };
+    client.consume(await poll());
+    assert.equal(updates.at(-1).reset, false);
+    assert.deepEqual(updates.at(-1).records, []);
+    assert.deepEqual(updates.at(-1).samples.map(s => [s.t, s.pos[0]]), [[.266, 1.2], [.299, 1.3]]);
+    live = { ...live, baseMotionSequence: 3, motion: [], positionAuthority: "unknown" };
+    const unknown = await poll();
     assert.equal(unknown.live.airportParticipants, undefined);
     client.consume(unknown);
     assert.deepEqual(updates.at(-1).participants, []);

@@ -1,4 +1,5 @@
 import { normalizeAppearance } from "./protocol.js";
+import { createPacketPlayout } from "./live-follow.js";
 import { headAppearanceFingerprint, renderHeadPreview } from "./avatar-renderer.js";
 import { layoutNavigationPortraits, navigationPortraitObstacles, projectNavigationPortrait, setPortraitEdge } from "./portrait-layout.js";
 
@@ -6,7 +7,7 @@ const validPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every
 const PORTRAIT_SIZE = 40;
 
 /** Airport observations are independent of climbing manifests and map origins. */
-export function mergeAirportPlayers(previous, update) {
+export function mergeAirportPlayers(previous, update, keepEarlierSamples = false) {
   const next = new Map();
   for (const participant of update.participants || []) {
     const old = !update.reset && previous.get(participant.playerId);
@@ -26,6 +27,12 @@ export function mergeAirportPlayers(previous, update) {
   for (const sample of update.samples || []) observe(sample, sample.t);
   for (const player of next.values()) {
     player.samples.sort((a, b) => a.t - b.t);
+    // A resync may start after the point currently on screen. Keep the
+    // previously observed lead-in, then use the authoritative snapshot.
+    if (keepEarlierSamples && player.samples.length && previous.has(player.id)) {
+      const start = player.samples[0].t;
+      player.samples = previous.get(player.id).samples.filter(sample => sample.t < start).concat(player.samples);
+    }
     player.samples = player.samples.filter((sample, i, all) => i === all.length - 1 || sample.t !== all[i + 1].t).slice(-160);
   }
   return next;
@@ -40,8 +47,8 @@ export function airportPositionAt(player, seconds) {
   const a = samples[right - 1], b = samples[right];
   if (seconds === b.t) return b.pos;
   const ratio = (seconds - a.t) / (b.t - a.t);
-  // Discontinuous spawn/teleport positions should never slide through walls.
-  if (Math.hypot(...b.pos.map((value, axis) => value - a.pos[axis])) > 12) return a.pos;
+  // Hold the old pose across a tracking gap or a teleport.
+  if (b.t - a.t > 1 || Math.hypot(...b.pos.map((value, axis) => value - a.pos[axis])) > 12) return a.pos;
   return a.pos.map((value, axis) => value + (b.pos[axis] - value) * ratio);
 }
 
@@ -66,8 +73,16 @@ export function projectAirportPlan(pos, width, height) {
 }
 
 export function createAirportPlayers(root, { now = () => performance.now(), renderPortrait = renderHeadPreview } = {}) {
-  let players = new Map(), labels = new Map(), pack = null, latest = 0, receivedAt = 0, playhead = 0, focusId = null;
+  let players = new Map(), labels = new Map(), pack = null, focusId = null;
+  let epoch = null, latest = 0, playhead = null, lastFrameMs = null;
+  const playout = createPacketPlayout();
   const document = root.ownerDocument;
+  function resetClock() {
+    playout.reset();
+    latest = 0;
+    playhead = null;
+    lastFrameMs = null;
+  }
   function syncLabels() {
     for (const [id, label] of labels) if (!players.has(id)) { label.element.remove(); labels.delete(id); }
     for (const player of players.values()) {
@@ -100,11 +115,16 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
     followablePlayers() { return [...players.values()].filter(player => player.samples.length > 0); },
     focus(id) { focusId = players.get(id)?.samples.length ? id : null; },
     update(update) {
-      players = mergeAirportPlayers(players, update);
+      const newTimeline = update.rewind || update.epoch !== epoch;
+      if (newTimeline) resetClock();
+      epoch = update.epoch;
+      players = mergeAirportPlayers(players, update, update.reset && !newTimeline);
       if (!players.get(focusId)?.samples.length) focusId = null;
       const edge = Math.max(0, ...[...players.values()].map(player => player.samples.at(-1)?.t || 0));
-      if (update.reset || edge > latest) { latest = edge; receivedAt = now(); }
-      if (update.reset) playhead = Math.max(0, latest - .3);
+      if (edge > latest) {
+        latest = edge;
+        playout.observe(edge, now());
+      }
       syncLabels();
     },
     setAssetPack(value) { if (pack !== value) { pack = value; syncLabels(); } },
@@ -115,11 +135,15 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
         if (plan?.style.translate) plan.style.translate = "";
         return;
       }
-      const time = ended ? latest : Math.min(latest, Math.max(playhead, latest - .3 + (now() - receivedAt) / 1000));
-      playhead = time;
+      const nowMs = now();
+      const delta = lastFrameMs === null ? 0 : Math.min(.25, Math.max(0, (nowMs - lastFrameMs) / 1000));
+      lastFrameMs = nowMs;
+      if (ended) playhead = latest;
+      else if (playhead === null) playhead = playout.target(latest, nowMs);
+      else playhead = playout.next(playhead, latest, delta, nowMs) ?? playhead;
       const width = root.clientWidth, height = root.clientHeight;
       const focusPlayer = players.get(focusId);
-      const focus = focusPlayer && airportPositionAt(focusPlayer, time);
+      const focus = focusPlayer && airportPositionAt(focusPlayer, playhead);
       const planFocus = focus && fallback && projectAirportPlan(focus, width, height);
       const panX = planFocus ? width / 2 - planFocus.x : 0, panY = planFocus ? height / 2 - planFocus.y : 0;
       const translation = planFocus ? `${panX}px ${panY}px` : "";
@@ -134,7 +158,7 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
       }
       const edgeEntries = [];
       for (const [id, label] of labels) {
-        const pos = airportPositionAt(players.get(id), time);
+        const pos = id === focusId ? focus : airportPositionAt(players.get(id), playhead);
         const floor = pos && fallback && projectAirportPlan(pos, width, height);
         const point = floor
           ? projectNavigationPortrait(2 * (floor.x + panX) / width - 1, 1 - 2 * (floor.y + panY) / height, 1, width, height, PORTRAIT_SIZE)
@@ -152,6 +176,9 @@ export function createAirportPlayers(root, { now = () => performance.now(), rend
         }
       }
     },
-    clear() { players.clear(); labels.clear(); root.replaceChildren(); root.hidden = true; pack = null; latest = 0; playhead = 0; focusId = null; },
+    clear() {
+      players.clear(); labels.clear(); root.replaceChildren(); root.hidden = true;
+      pack = null; epoch = null; focusId = null; resetClock();
+    },
   };
 }

@@ -250,7 +250,10 @@ export class PacketWatchClient {
     this.frogFingerprint = frogFingerprint;
     if (airport) {
       const participants = new Set(airportParticipants.map(player => player.playerId));
-      this.onAirport({ epoch, gameBuildId: projection.gameBuildId, reset: rebuild || !this.airportActive,
+      // A fresh roster can require a snapshot while the room clock continues forward.
+      const rewind = this.airportActive && epoch === this.epoch && (lastSequence < this.seq ||
+        incremental && this.motionSeq !== null && lastMotionSequence < this.motionSeq);
+      this.onAirport({ epoch, gameBuildId: projection.gameBuildId, reset: rebuild || !this.airportActive, rewind,
         participants: airportParticipants,
         records: [
           ...(rebuild ? appearances : []),

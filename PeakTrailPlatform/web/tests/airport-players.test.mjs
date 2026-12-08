@@ -29,6 +29,9 @@ test("airport keeps bounded interpolation history and never interpolates a telep
   const teleported = mergeAirportPlayers(new Map(), update({ samples: [observation(1, [0, 1, 72]), observation(2, [30, 1, 72])] })).get("p1");
   assert.deepEqual(airportPositionAt(teleported, 1.5), [0, 1, 72]);
   assert.deepEqual(airportPositionAt(teleported, 2), [30, 1, 72]);
+  const gap = mergeAirportPlayers(new Map(), update({ samples: [observation(1, [0, 1, 72]), observation(6, [3, 1, 72])] })).get("p1");
+  assert.deepEqual(airportPositionAt(gap, 5.9), [0, 1, 72]);
+  assert.deepEqual(airportPositionAt(gap, 6), [3, 1, 72]);
 });
 
 test("native floor fallback is copied byte-for-byte and coordinates match its exported native bounds", () => {
@@ -137,6 +140,61 @@ test("empty polls and a new packet cannot rewind the displayed airport position"
   overlay.update(update({ reset: false, samples: [observation(2.1, [6, 1, 72])] }));
   overlay.render(null, true, false, true);
   assert.equal(root.children[0].style.transform, before);
+});
+
+test("31 Hz airport motion delivered in one-second batches advances both the native camera and floor marker each frame", () => {
+  let clock = 0;
+  const root = dom(), floor = createAirportPlayers(root, { now: () => clock });
+  const native = createAirportPlayers(dom(), { now: () => clock });
+  const camera = new PerspectiveCamera(55, root.clientWidth / root.clientHeight, .1, 2000);
+  const target = new Vector3(0, 1, 72), viewer = { camera, controls: { target } };
+  camera.position.set(0, 81, 32); camera.lookAt(target);
+  const pollIntervals = [60, 66, 70, 59, 72, 67];
+  let nextPoll = 0, batch = 0, tick = 248, previous;
+  const lastFrame = 660;
+  for (let frame = 0; frame <= lastFrame; frame++) {
+    clock = frame * 1000 / 60;
+    if (frame === nextPoll) {
+      const samples = [];
+      for (; tick <= 310 + Math.floor(frame * 31 / 60); tick++) samples.push(observation(tick / 31, [tick / 31 - 9, 1, 72]));
+      // The second snapshot begins after the buffered display time, as can
+      // happen when a retry replaces a delta response with a short snapshot.
+      const data = update({ epoch: 1, reset: batch === 0 || batch === 3, samples });
+      floor.update(data); native.update(data);
+      native.focus("p1");
+      nextPoll += pollIntervals[batch++ % pollIntervals.length];
+    }
+    native.render(viewer, true);
+    floor.render(null, true, false, true);
+    const screen = projectAirportPlan(target.toArray(), root.clientWidth, root.clientHeight);
+    const [x, y] = root.children[0].style.transform.match(/-?[\d.]+/g).map(Number);
+    assert.ok(Math.abs(screen.x - x) < .0001 && Math.abs(screen.y - y) < .0001, "2D marker follows the same pose as the 3D camera");
+    if (previous !== undefined) assert.ok(target.x > previous && target.x - previous <= 1.13 / 60, `freeze or jump on frame ${frame}`);
+    previous = target.x;
+  }
+  // No more observations: run down the buffer, then hold the last known pose.
+  for (let frame = lastFrame + 1; frame < lastFrame + 300; frame++) {
+    clock = frame * 1000 / 60;
+    native.render(viewer, true);
+  }
+  assert.equal(target.x, (tick - 1) / 31 - 9);
+});
+
+test("a scene change or an explicitly rewound clock replaces earlier airport positions", () => {
+  let clock = 1000;
+  const overlay = createAirportPlayers(dom(), { now: () => clock });
+  const camera = new PerspectiveCamera(55, 1, .1, 2000), target = new Vector3();
+  for (const [epoch, rewind, t] of [[1, false, 100], [1, true, 50], [2, false, 20]]) {
+    const samples = Array.from({ length: 94 }, (_, tick) => {
+      const time = t - 3 + tick / 31;
+      return observation(time, [time, 1, 72]);
+    });
+    overlay.update(update({ epoch, rewind, samples }));
+    overlay.focus("p1");
+    overlay.render({ camera, controls: { target } }, true);
+    assert.ok(Math.abs(target.x - (t - 1.5)) < 1e-6);
+    clock += 100;
+  }
 });
 
 test("switching airport players centres the native camera and the fallback plan on the same observed player", () => {
