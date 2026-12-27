@@ -236,21 +236,20 @@ for (const pack of mapPacks) {
   for (const reference of pack.files) {
     const destination = resolve(outputDirectory, "data", "maps", "packs", pack.mapPackId, reference);
     await mkdir(dirname(destination), { recursive: true });
-    // Manifests are enriched below and must never share a writable inode with
-    // an earlier release. Only allowlisted geometry/texture/height bytes pool.
-    if (reference === "map-pack.json") await cp(pack.manifestPath, destination);
-    else await assetWriter.stageImmutable(resolve(pack.sourceDirectory, reference), destination);
+    if (reference === "map-pack.json") {
+      // Write the complete public manifest once, on a fresh inode. cp() would
+      // inherit the immutable source's 0444 mode and block sidecar enrichment.
+      const enriched = pack.route || pack.mapFog || pack.mapWater || pack.mapEnclosures || pack.mapPeak;
+      const body = enriched ? JSON.stringify({ ...pack.manifest, ...(pack.route ? { route: pack.route } : {}),
+        ...(pack.mapFog ? { mapFog: pack.mapFog } : {}),
+        ...(pack.mapWater ? { mapWater: pack.mapWater } : {}),
+        ...(pack.mapEnclosures ? { mapEnclosures: pack.mapEnclosures } : {}),
+        ...(pack.mapPeak ? { mapPeak: pack.mapPeak } : {}) }, null, 2) + "\n" : await readFile(pack.manifestPath);
+      await writeFile(destination, body, { flag: "wx", mode: 0o644 });
+    } else {
+      await assetWriter.stageImmutable(resolve(pack.sourceDirectory, reference), destination);
+    }
   }
-  // Route evidence is additive metadata and is not part of geometry identity.
-  // Original canonical packs remain untouched; only the generated site is enriched.
-  if (pack.route || pack.mapFog || pack.mapWater || pack.mapEnclosures || pack.mapPeak) await writeFile(
-    resolve(outputDirectory, "data", "maps", "packs", pack.mapPackId, "map-pack.json"),
-    JSON.stringify({ ...pack.manifest, ...(pack.route ? { route: pack.route } : {}),
-      ...(pack.mapFog ? { mapFog: pack.mapFog } : {}),
-      ...(pack.mapWater ? { mapWater: pack.mapWater } : {}),
-      ...(pack.mapEnclosures ? { mapEnclosures: pack.mapEnclosures } : {}),
-      ...(pack.mapPeak ? { mapPeak: pack.mapPeak } : {}) }, null, 2) + "\n",
-  );
 }
 if (enclosureFiles.size) {
   const destination = resolve(outputDirectory, "data", "maps", "enclosures");

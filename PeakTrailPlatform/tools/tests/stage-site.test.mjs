@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -398,7 +398,16 @@ test("stage enriches exact-pack sidecars, deduplicates enclosures, allowlists as
   const pooledOptions = { env: { ...options.env, PEAK_TRAIL_PUBLIC_ASSET_POOL: pool } };
   await assert.rejects(execFileAsync(process.execPath, [resolve(tools, 'stage-site.mjs')], pooledOptions), /only available for receiver server staging/);
   const serverArgs = [resolve(tools, 'stage-site.mjs'), '--profile', 'server'];
+  // Production 3.2 packs are installed read-only. Copying their mode before
+  // enriching the manifest used to break staging under the deployment user.
+  const sourceManifest = resolve(pack, 'map-pack.json');
+  await chmod(sourceManifest, 0o444);
   const firstPoolStage = await execFileAsync(process.execPath, serverArgs, pooledOptions);
+  const firstManifest = resolve(staged, 'data', 'maps', 'packs', packId, 'map-pack.json');
+  assert.equal((await stat(sourceManifest)).mode & 0o222, 0);
+  assert.equal(await readFile(sourceManifest, 'utf8'), manifestBytes);
+  assert.ok((await stat(firstManifest)).mode & 0o200);
+  assert.notEqual((await stat(firstManifest)).ino, (await stat(sourceManifest)).ino);
   const firstPoolStats = JSON.parse(firstPoolStage.stdout.match(/Public asset pool: (.+)/)[1]);
   assert.ok(firstPoolStats.newBytes > 0); assert.ok(firstPoolStats.reusedBytes > 0);
   const priorRelease = resolve(platform, 'prior-release');
@@ -428,6 +437,9 @@ test("stage enriches exact-pack sidecars, deduplicates enclosures, allowlists as
   assert.equal(JSON.parse(await readFile(stagedManifestPath, 'utf8')).route.segments[0].displayName, 'New route metadata');
   await writeFile(stagedManifestPath, 'changed generated metadata');
   assert.deepEqual(JSON.parse(await readFile(oldMetadataPath, 'utf8')).route, route);
+  assert.equal(await readFile(sourceManifest, 'utf8'), manifestBytes);
+  assert.equal((await stat(sourceManifest)).mode & 0o222, 0);
+  await chmod(sourceManifest, 0o644);
   await writeFile(evidencePath, JSON.stringify(evidence));
   await execFileAsync(process.execPath, [resolve(tools, 'stage-site.mjs')], options);
 
