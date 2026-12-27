@@ -32,13 +32,18 @@ const shards = [
 export async function loadCampfireSourceData(mapPack) {
   if (mapPack?.identityVersion !== 3) return null;
   const build = String(mapPack.gameBuildId);
-  if (build !== '26542162' && build !== '26155610') return null;
+  if (!['27441198', '26542162', '26155610'].includes(build)) return null;
   const scene = /^Level_(\d+)$/.exec(mapPack.sceneName || '');
   const slot = mapPack.mapSlot ?? (scene ? Number(scene[1]) : null);
   if (!Number.isInteger(slot) || slot < 0 || slot >= 208 || (scene && Number(scene[1]) !== slot)) return null;
-  const { default: records } = await shards[Math.floor(slot / 8)]();
-  const [currentId, legacyId, chapters] = records[slot % 8];
-  if (mapPack.mapPackId !== (build === '26542162' ? currentId : legacyId)) return null;
+  const index = Math.floor(slot / 8);
+  const native = build === '27441198';
+  const { default: records } = native
+    ? await import('./campfire-sources-32/' + String(index).padStart(2, '0') + '.js')
+    : await shards[index]();
+  const row = records[slot % 8];
+  if (mapPack.mapPackId !== row[build === '26155610' ? 1 : 0]) return null;
+  const chapters = row[native ? 1 : 2];
   const byGeometry = Object.create(null), templates = Object.create(null);
   for (const [digest, template] of chapters) {
     byGeometry[digest] = template ? digest : null;

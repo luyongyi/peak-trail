@@ -31,6 +31,7 @@ import { collectCameraParts, selectCameraSubjectParts } from "./camera-subject.j
 import { chooseRenderPolicy, renderErrorName } from "./render-policy.js";
 import { mountMapDiagnostics } from "./map-diagnostics.js";
 import { tr, formatNumber } from "./i18n.js";
+import { createPlatformOverlay } from "./platform-overlay.js";
 import { packetPoseAt } from "./packet-motion.js";
 import { summitLandmarks, firstSummitArrival, firstMotionArrival } from "./summit-follow.js";
 
@@ -66,7 +67,7 @@ function finaleModelKind(enclosure) {
 }
 // The serialized progress points in these builds all advance along Unity +Z.
 // Web map Z is reflected, so a camera behind the climber has azimuth zero.
-const uphillLandmarkBuilds = new Set(["25739797", "26134529", "26155610", "26542162"]);
+const uphillLandmarkBuilds = new Set(["25739797", "26134529", "26155610", "26542162", "27441198"]);
 
 const DISCONTINUITY_EVENTS = new Set([
   "warp",
@@ -353,6 +354,7 @@ export class TrailScene {
     this.resize();
     this.buildGrid({ min: [-50, -2, -50], max: [50, 15, 50] });
 
+    this.platformOverlay = createPlatformOverlay(this);
     this.animate = this.animate.bind(this);
     this.animationFrame = requestAnimationFrame(this.animate);
   }
@@ -400,6 +402,7 @@ export class TrailScene {
       this.renderMapFrame();
       if (this.renderFailure || this.contextLost) return;
       this.updatePlayerLabelPositions();
+      this.platformOverlay?.render(timestamp);
       this.worldRenderer.projectLabels(this.camera, this.viewportWidth, this.viewportHeight, true);
       if (!this.renderingStarted) {
         this.renderingStarted = true;
@@ -1920,6 +1923,7 @@ export class TrailScene {
       marker.userData.directionOnly = this.isPacketNavigation && this.showMarkers && !marker.visible && isPresent
         && Boolean(markerState?.pos?.length === 3 && markerState.pos.every(Number.isFinite));
       marker.userData.ghost = Boolean(ghost);
+      if (this.platformOverlay) marker.userData.navigationSample = ghost ? null : sample;
       marker.userData.nativeGhostVisible = ghost?.nativeVisible ?? null;
       marker.userData.followable = Boolean(markerState && segmentMatches && isPresent
         && (ghost || life?.type !== "death" && this.currentTime - sample.t <= maxGap) && spatiallyVisible);
@@ -2557,6 +2561,7 @@ export class TrailScene {
   }
 
   dispose() {
+    this.platformOverlay?.dispose();
     this.setAirportVisible(false);
     this.disposed = true;
     this.mapDiagnostics?.dispose();

@@ -135,9 +135,9 @@ function enclosureMember(bytes, mask, decoder) {
   };
 }
 
-export async function compileMap(row, site, decoder) {
+export async function compileMap(row, site, decoder, maps = path.join(site, 'data/maps')) {
   assert.match(row.mapPackId, /^sha256-[a-f0-9]{64}$/);
-  const dir = path.join(site, 'data/maps/packs', row.mapPackId);
+  const dir = path.join(maps, 'packs', row.mapPackId);
   const manifest = JSON.parse(await readFile(path.join(dir, 'map-pack.json'), 'utf8'));
   assert.equal(manifest.mapPackId, row.mapPackId);
   const result = [];
@@ -155,7 +155,7 @@ export async function compileMap(row, site, decoder) {
       const mask = selectCampfireNodes(bytes, template, decoder);
       if (template.enclosureSha256) {
         assert.match(template.enclosureSha256, /^[a-f0-9]{64}$/);
-        const enclosure = await readFile(path.join(site, 'data/maps/enclosures', template.enclosureSha256 + '.glb.gz'));
+        const enclosure = await readFile(path.join(maps, 'enclosures', template.enclosureSha256 + '.glb.gz'));
         assert.equal(createHash('sha256').update(enclosure).digest('hex'), template.enclosureSha256);
         const uncompressed = gunzipSync(enclosure, { maxOutputLength: 128 * 1024 * 1024 });
         const inside = selectCampfireNodes(uncompressed, template, decoder);

@@ -225,6 +225,10 @@ const LIVE_WARNINGS = new Set(["unsupported_game_fingerprint", "unverified_resou
   "non_monotonic_packet_time", "invalid_packet_payload", "unsupported_record_kind", "invalid_room_snapshot",
   "character_delta_without_baseline", "character_payload_invalid", "actor_limit", "view_limit"]);
 const APPEARANCE_BUILDS = new Set(["26155610", "26542162"]);
+// This only accepts explicit, already projected data. It cannot turn a
+// 3.1 recording into a 3.2 session or enable an unsupported collector.
+const isCurrentProjection = raw => (raw.gameBuildId === "26542162" && raw.gameVersion === "3.1.0")
+  || (raw.gameBuildId === "27441198" && raw.gameVersion === "3.2.0");
 const APPEARANCE_FIELDS = ["skinIndex", "eyesIndex", "mouthIndex", "accessoryIndex", "outfitIndex", "hatIndex"];
 
 const HUD_CONDITIONS = ["Injury", "Hunger", "Cold", "Poison", "Crab", "Curse", "Drowsy", "Weight", "Hot",
@@ -343,7 +347,7 @@ function movementObservation(raw, player, sample) {
 // Only the audited pose and appearance projections cross this boundary. Raw Photon objects,
 // Steam IDs, authentication fields and arbitrary upstream metadata never do.
 function observedZombies(raw) {
-  if (raw.zombieProjectionVersion !== 1 || raw.gameBuildId !== "26542162" || raw.gameVersion !== "3.1.0"
+  if (raw.zombieProjectionVersion !== 1 || !isCurrentProjection(raw)
       || !Array.isArray(raw.zombies) || raw.zombies.length > 256) return {};
   const activities = new Set(["unknown", "sleeping", "wakingup", "idle", "chasing", "lunging", "lungerecovery", "dead"]);
   const states = new Set(["unknown", "sleeping", "active", "dead"]), ids = new Set(), zombies = [];
@@ -427,12 +431,12 @@ function liveDto(value, room, feature, request) {
       raw.coordinateSpace !== "unity-world-meters" || raw.timeUnit !== "milliseconds") throw new Error("upstream_invalid_response");
   const players = raw.players.filter(player => object(player) && !player.isCollector && playerId(player.playerId));
   const motion = motionDto(raw, request, players);
-  const auditedPose = raw.gameBuildId === "26542162" && raw.gameVersion === "3.1.0" && raw.projectionVersion === 1
+  const auditedPose = isCurrentProjection(raw) && raw.projectionVersion === 1
     && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip"
     && /^(?:Level|Map)_[0-9]{1,6}$/.test(raw.sceneName);
   const hudActors = new Set(auditedPose && raw.navigationProjectionVersion === 4
     ? players.filter(p => p.isCollector === false && count(p.actorNumber) && p.playerId === `p${p.actorNumber}`).map(p => p.playerId) : []);
-  const appearanceActors = new Set(APPEARANCE_BUILDS.has(raw.gameBuildId) ? players.map(player => player.playerId) : []);
+  const appearanceActors = new Set(APPEARANCE_BUILDS.has(raw.gameBuildId) || auditedPose ? players.map(player => player.playerId) : []);
   const retainedAppearances = new Set();
   const lastSamples = new Map();
   let previous = motion.baseSequence ?? 0;

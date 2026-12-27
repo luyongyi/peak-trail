@@ -95,7 +95,10 @@ test("default route worker uses this release's staged catalog and explicit test 
   }
 });
 async function until(predicate) {
-  for (let turn = 0; turn < 1000 && !predicate(); turn += 1) await nextTurn();
+  // First dispatch waits for an asynchronous lstat. A thousand empty
+  // event-loop turns can finish before the I/O completes on a busy host.
+  const deadline = performance.now() + 1000;
+  while (!predicate() && performance.now() < deadline) await pause(1);
   assert.ok(predicate(), "expected lifecycle condition did not arrive");
 }
 

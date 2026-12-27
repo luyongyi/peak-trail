@@ -657,7 +657,14 @@ test("verified v4 samples expose historical stamina, held prefab, movement and c
     assert.deepEqual(observed.status.effects.map(effect => effect.type), ["ZombieBite", "ClimbingChalk"]);
     assert.equal(at(1.701).movement, null); assert.equal(at(1.701).telemetry, null);
     assert.equal(at(1.701).status, null);
-    for (const patch of [{ gameBuildId: "26155610" }, { navigationProjectionVersion: 3 }, { positionAuthority: "unknown" },
+    live = { ...base, gameBuildId: "27441198", gameVersion: "3.2.0" };
+    const current = await read();
+    assert.equal(current.manifest.gameBuildId, "27441198");
+    assert.equal(current.records[0].record.stamina01, 0);
+    assert.equal(current.records[0].record.movement, "rope");
+    assert.ok(!JSON.stringify(current).includes(API_KEY));
+    for (const patch of [{ gameBuildId: "26155610" }, { gameBuildId: "27441198" }, { gameVersion: "3.2.0" },
+      { navigationProjectionVersion: 3 }, { positionAuthority: "unknown" },
       { records: [{ ...base.records[0], playerId: "p2" }] }]) {
       live = { ...base, ...patch };
       assert.equal((await read()).records[0].record.navigationPose, undefined);

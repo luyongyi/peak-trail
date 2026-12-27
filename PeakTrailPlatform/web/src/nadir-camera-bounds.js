@@ -7,7 +7,7 @@
 // Keep original entries so their oriented fit points survive the exclusion.
 // A null result leaves the caller's normal camera subject unchanged.
 export function supportsNadirCameraBuild(gameBuildId) {
-  return ["25306743", "25739797", "26134529", "26155610", "26542162"].includes(String(gameBuildId));
+  return ["25306743", "25739797", "26134529", "26155610", "26542162", "27441198"].includes(String(gameBuildId));
 }
 
 export function nadirCameraParts(layer, gameBuildId, parts) {

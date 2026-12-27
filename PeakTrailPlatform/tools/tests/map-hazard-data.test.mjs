@@ -15,7 +15,7 @@ const hash = /^[a-f0-9]{64}$/;
 const component = /^-?[1-9]\d{0,19}$/;
 const zombieType = "animal-mushroom-zombie";
 
-test("the native zombie survey authenticates all 208 current scenes and all 104 Roots maps", async () => {
+test("the 3.1 zombie survey authenticates all 208 scenes and all 104 Roots maps", async () => {
   const survey = await readJson(`../../data/maps/hazards.${build}.json`);
   const catalog = await readJson("../../data/maps/catalog.json");
   const verified = await readVerifiedMapBuild(build, { mapsDirectory: directory });
@@ -26,7 +26,8 @@ test("the native zombie survey authenticates all 208 current scenes and all 104 
   assert.equal(survey.source.assemblySha256, verified.proof.assembly.sha256);
   assert.equal(survey.source.resourcesSha256, verified.proof.sceneOrder.assetSha256);
   assert.equal(survey.source.mapEquivalenceReceiptSha256, verified.receiptSha256);
-  assert.equal(survey.source.exporterSha256, sha(await readFile(new URL("../offline-maps/export_zombie_hazards.py", import.meta.url))));
+  // The 3.1 survey was signed with the pre-3.2 exporter (Git blob 474b405).
+  assert.equal(survey.source.exporterSha256, "de2ba6588c44167665415a13b98a735bcb850cc789b23ec179ed62006df6dfc0");
   assert.equal(survey.source.rules.prefabFields.distanceBeforeWakeup, 20);
   assert.equal(survey.source.rules.prefabFields.lookAngleBeforeWakeup, 60);
   assert.equal(survey.source.rules.prefabFields.distanceToEnable, 40);
@@ -110,4 +111,48 @@ test("representative current public chunks retain exact hazard candidates after 
     assert.ok(published.source.hazardCoverage);
     assert.equal(published.maps[0].audit, undefined, "offline audit summaries are not repeated in public payloads");
   }
+});
+
+test("the 3.2 survey is bound to its own exporters, scenes, and 107 native Roots layers", async () => {
+  const survey = await readJson("../../data/maps/hazards.27441198.json");
+  const receipt = await readJson("../../data/maps/game-build.27441198.json");
+  const routes = await readJson("../../data/maps/ascent.27441198.json");
+  const source = survey.source;
+  assert.equal(survey.gameBuildId, "27441198");
+  assert.equal(source.exporterSha256, sha(await readFile(new URL("../offline-maps/export_zombie_hazards.py", import.meta.url))));
+  assert.equal(source.nativeSurveySha256, sha(await readFile(new URL("../offline-maps/export_native_hazards.py", import.meta.url))));
+  assert.equal(source.assemblySha256, receipt.sourceGameAssemblySha256);
+  assert.equal(source.resourcesSha256, receipt.sceneOrder.assetSha256);
+  assert.equal(survey.maps.length, 208);
+  const entries = new Map(receipt.maps.map(row => [row.mapSlot, row]));
+  let roots = 0, total = 0;
+  for (const map of survey.maps) {
+    const current = entries.get(map.mapSlot);
+    assert.equal(current.sceneName, map.sceneName);
+    assert.equal(current.mapPackId, map.mapPackId);
+    assert.equal(current.sceneSha256, map.sourceSceneSha256);
+    entries.delete(map.mapSlot);
+    const second = routes.stages.find(row => row.slot===map.mapSlot && row.stage===1);
+    assert.equal(second.sceneSha256, current.sceneSha256);
+    const layer = map.layers.find(layer => layer.segment===1);
+    const selected = second.kind===2;
+    assert.equal(selected, layer.id==="segment-01-roots");
+    assert.equal(selected, map.audit.selectedRoots);
+    assert.equal(selected, map.markers.length > 0);
+    assert.equal(map.audit.serializedSpawners, map.markers.length + map.audit.ignoredInactiveOrUnselected);
+    if (selected) roots++;
+    for (const marker of map.markers) {
+      assert.equal(marker.type,zombieType);
+      assert.equal(marker.layerId,layer.id);
+      assert.equal(marker.source.geometrySha256,layer.geometrySha256);
+      assert.equal(marker.source.sceneSha256,current.sceneSha256);
+      assert.equal(marker.warningRadius,20);
+      assert.equal(marker.source.conditions.requiresLineOfSight,true);
+      assert.equal(marker.placement,"randomized-candidate");
+      total++;
+    }
+  }
+  assert.equal(entries.size,0);
+  assert.equal(roots,107);
+  assert.equal(total,5127);
 });

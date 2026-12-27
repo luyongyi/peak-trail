@@ -4,9 +4,9 @@
 // PEAK's CloudAPI uses BuildVersion.ToMatchmaking(): major.minor.
 // Keep this one default shared by the relay, preview and scheduled updater.
 // MapBaker.ScenePaths contains Level_0..Level_207 in native rotation order.
-export const DEFAULT_API_VERSION = "3.1";
+export const DEFAULT_API_VERSION = "3.2";
 export const DEFAULT_MAP_COUNT = 208;
-export const DEFAULT_GAME_BUILD_ID = "26542162";
+export const DEFAULT_GAME_BUILD_ID = "27441198";
 export const DAILY_CACHE_MS = 10 * 60_000;
 // Current NextLevelService adds the native integer HoursUntilLevel directly;
 // it is a total hour count, not a 0..23 wall-clock component. Bound the sum to

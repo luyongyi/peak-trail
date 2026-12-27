@@ -43,6 +43,8 @@ export function mountMapDiagnostics(canvas, { getRenderDiagnostics = () => ({}) 
   const view = document?.defaultView;
   if (!document || !view || !canvas.parentElement) return { dispose() {} };
   let disposed = false, startedAt = Date.now(), lastTick = startedAt, slowShown = false;
+  let autoOpened = false;
+  const keepPanel = () => { autoOpened = false; };
   let state = sanitizeMapDiagnostics({});
   let previous = null;
   try {
@@ -78,7 +80,12 @@ export function mountMapDiagnostics(canvas, { getRenderDiagnostics = () => ({}) 
     summary.textContent = graphicsInterrupted ? tr("图形暂未就绪 · 加载诊断", "Graphics interrupted · diagnostics")
       : state.mapStatus === "error" ? tr("地图暂未就绪 · 加载诊断", "Map unavailable · diagnostics")
       : state.mapStatus === "loading" ? `${tr(...PHASE_LABELS[state.phase])} · ${tr("加载诊断", "diagnostics")}` : tr("加载诊断", "Loading diagnostics");
-    if (graphicsInterrupted || state.mapStatus === "error") panel.open = true;
+    if (graphicsInterrupted || state.mapStatus === "error") {
+      panel.open = true;
+    } else if (autoOpened && state.mapStatus === "ready") {
+      panel.open = false;
+      autoOpened = false;
+    }
     panel.style.zIndex = panel.open ? "15" : "3";
   }
   const listeners = [
@@ -123,6 +130,7 @@ export function mountMapDiagnostics(canvas, { getRenderDiagnostics = () => ({}) 
       range.selectNodeContents(output); selection?.removeAllRanges(); selection?.addRange(range);
     }
   };
+  panel.addEventListener("click", keepPanel);
   copy.addEventListener("click", onCopy);
   panel.addEventListener("toggle", refresh);
   const onVisibilityChange = () => { lastTick = Date.now(); };
@@ -133,7 +141,8 @@ export function mountMapDiagnostics(canvas, { getRenderDiagnostics = () => ({}) 
       state.maxTickGapMs = Math.min(86_400_000, Math.max(state.maxTickGapMs, now - lastTick));
       refresh();
       if (!slowShown && state.mapStatus === "loading" && state.elapsedMs >= 15_000) {
-        slowShown = true; panel.open = true;
+        slowShown = true;
+        if (!panel.open) { autoOpened = true; panel.open = true; }
       }
     }
     lastTick = now;
@@ -144,6 +153,7 @@ export function mountMapDiagnostics(canvas, { getRenderDiagnostics = () => ({}) 
     disposed = true;
     view.clearInterval(interval);
     for (const [name, listener] of listeners) canvas.removeEventListener(name, listener);
+    panel.removeEventListener("click", keepPanel);
     copy.removeEventListener("click", onCopy);
     panel.removeEventListener("toggle", refresh);
     document.removeEventListener?.("visibilitychange", onVisibilityChange);

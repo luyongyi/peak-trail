@@ -174,7 +174,7 @@ const CITADEL_PASSAGE = { coreRadius: 60, floorMin: [-28, 0, -4], floorMax: [28,
 // The open-air hillside is part of Pipe too. Its floor exemption ends a few
 // metres beyond the mouth (local y≈10.9), at the original entrance lip.
 const KILN_PASSAGE = { coreRadius: 3.25, floorMin: [-1.7, 1.1, -2.25], floorMax: [1.65, 11.3, -0.8], kilnOuterSkin: true };
-const auditedFinaleBuilds = new Set(["25306743", "25739797", "26134529", "26155610", "26542162"]);
+const auditedFinaleBuilds = new Set(["25306743", "25739797", "26134529", "26155610", "26542162", "27441198"]);
 
 function sourceFacade(layer, build, document) {
   if (!auditedFinaleBuilds.has(String(build))

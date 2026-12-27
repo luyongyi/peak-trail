@@ -17,6 +17,8 @@ import re
 
 BUILD = '26542162'
 ASSEMBLY_SHA = 'a3643f11dc444d86491270b224c0a0caf9126a10b26731feb97fc85ad1d82038'
+NATIVE_32 = '27441198'
+ASSEMBLIES = {BUILD: ASSEMBLY_SHA, NATIVE_32: 'c1335179372694dcbbfaa36438faab06c78507cdc101232bddd38f3b05caff6b'}
 TYPE = {'id': 'animal-mushroom-zombie', 'category': 'animal', 'name': '小僵尸预设点',
         'nameEn': 'Mushroom zombie spawn', 'color': '#ef625b'}
 FIELDS = {'distanceBeforeWakeup': 20.0, 'lookAngleBeforeWakeup': 60.0,
@@ -90,9 +92,9 @@ def selected_layer(scene, transform_id, roots):
     return None
 
 
-def validate_map(entry, manifest, receipt):
+def validate_map(entry, manifest, receipt, build=BUILD):
     require(manifest['mapPackId'] == entry['mapPackId']
-            and str(manifest['gameBuildId']) == BUILD
+            and build in ASSEMBLIES and str(manifest['gameBuildId']) == build
             and manifest['sceneName'] == entry['sceneName'] == receipt['sceneName']
             and manifest['mapSlot'] == entry['mapSlot'] == receipt['mapSlot']
             and manifest['source']['sceneSha256'] == receipt['sourceSceneSha256']
@@ -110,19 +112,19 @@ def verify_loaded_files(scene, directory, evidence):
         authenticate(safe_child(directory, item['name']), item['sha256'], item['bytes'])
 
 
-def extract_map(job):
+def extract_map(job, build=BUILD, survey=None):
     # UnityPy/native type-tree modules are lazy so validation tests need no game.
     from build_maps import Scene, pid
     from UnityPy.helpers.TypeTreeGenerator import TypeTreeGenerator
     from UnityPy.classes import PPtr
     entry, manifest, map_receipt, cache, game, evidence = job
-    validate_map(entry, manifest, map_receipt)
+    validate_map(entry, manifest, map_receipt, build)
     path = safe_child(cache, map_receipt['sceneFile'])
     authenticate(path, map_receipt['sourceSceneSha256'])
     scene = Scene(path, Path(game), static_only=True)
     scene.gen = TypeTreeGenerator(scene.file.unity_version)
     scene.gen.load_local_game(str(game))
-    names, candidates = {}, []
+    names, candidates, hosts = {}, [], []
     for obj in scene.objects.values():
         if obj.type.name != 'MonoBehaviour':
             continue
@@ -137,6 +139,8 @@ def extract_map(job):
             scene.special[name] = obj.read_typetree()
         elif name == 'MushroomZombieSpawner':
             candidates.append(obj)
+        elif survey is not None and name == 'Antlion':
+            hosts.append(obj)
     require('MapHandler' in scene.special, 'Source scene has no MapHandler')
     roots = {}
     for index, segment in scene.layers():
@@ -190,6 +194,8 @@ def extract_map(job):
                                    'geometrySha256': layer['geometrySha256'],
                                    'prefab': prefab_source,
                                    'conditions': conditions(data, prefab_data)}})
+    if survey is not None:
+        survey(scene, hosts, roots, names)
     verify_loaded_files(scene, path.parent, evidence)
     # Loading, metadata parsing and rule validation above never execute Unity.
     result = {'mapPackId': manifest['mapPackId'], 'sceneName': manifest['sceneName'],
@@ -204,6 +210,27 @@ def extract_map(job):
     del scene
     gc.collect()
     return result
+
+
+def publication(build, maps, resources, proof):
+    return {'schemaVersion': 1, 'gameBuildId': build,
+              'source': {'kind': 'serialized-scene-hazard-survey',
+                         'hazardCoverage': 'Selected Roots NPC spawn candidates. Radius is a horizontal reference for 3D wakeup distance, player gaze and terrain line of sight; random culling, run settings and runtime population limits still apply.',
+                         'assemblySha256': ASSEMBLIES[build],
+                         'resourcesSha256': resources,
+                         **proof,
+                         'exporterSha256': sha(Path(__file__)),
+                         'rules': {'prefabFields': FIELDS,
+                                   'wakeup': 'distance < 20m; player head gaze angle <= 60 degrees; terrain linecast clear; valid living non-bot target',
+                                   'activation': 'any Character.Center <= 40m from the source spawner; master client; ZombieManager population limit',
+                                   'chase': '(distanceToTarget >= distanceBeforeChase OR timeSpentAwake > 2s) AND line of sight; not a circular pursuit boundary',
+                                   'spawnSetting': 'Hazard_Zombies != 0 AND currentAscent >= 0',
+                                   'despawn': 'no character within 100m; sleeping/dead with none within 45m; dead for 10s; owner-controlled',
+                                   'lifetime': '120s threshold affects fall/pass-out death handling, not a guaranteed timed despawn',
+                                   'sources': ['MushroomZombieSpawner.Start/ReadyToSpawn/Spawn',
+                                               'MushroomZombie.DoSleeping/HasLineOfSight/DoIdle/ReadyToDisable',
+                                               'Ascents.shouldSpawnZombie', 'ZombieManager.Update']}},
+              'types': [TYPE], 'maps': maps}
 
 
 def main():
@@ -258,24 +285,7 @@ def main():
                 (args.progress_dir / (result['sceneName'] + '.json')).write_text(
                     json.dumps(result, ensure_ascii=False, separators=(',', ':')), encoding='utf8')
             print(f'{result["sceneName"]}: {len(result["markers"])} zombie candidates', flush=True)
-    output = {'schemaVersion': 1, 'gameBuildId': BUILD,
-              'source': {'kind': 'serialized-scene-hazard-survey',
-                         'hazardCoverage': 'Selected Roots NPC spawn candidates. Radius is a horizontal reference for 3D wakeup distance, player gaze and terrain line of sight; random culling, run settings and runtime population limits still apply.',
-                         'assemblySha256': ASSEMBLY_SHA,
-                         'resourcesSha256': receipt['sceneOrder']['assetSha256'],
-                         'mapEquivalenceReceiptSha256': sha(args.receipt),
-                         'exporterSha256': sha(Path(__file__)),
-                         'rules': {'prefabFields': FIELDS,
-                                   'wakeup': 'distance < 20m; player head gaze angle <= 60 degrees; terrain linecast clear; valid living non-bot target',
-                                   'activation': 'any Character.Center <= 40m from the source spawner; master client; ZombieManager population limit',
-                                   'chase': '(distanceToTarget >= distanceBeforeChase OR timeSpentAwake > 2s) AND line of sight; not a circular pursuit boundary',
-                                   'spawnSetting': 'Hazard_Zombies != 0 AND currentAscent >= 0',
-                                   'despawn': 'no character within 100m; sleeping/dead with none within 45m; dead for 10s; owner-controlled',
-                                   'lifetime': '120s threshold affects fall/pass-out death handling, not a guaranteed timed despawn',
-                                   'sources': ['MushroomZombieSpawner.Start/ReadyToSpawn/Spawn',
-                                               'MushroomZombie.DoSleeping/HasLineOfSight/DoIdle/ReadyToDisable',
-                                               'Ascents.shouldSpawnZombie', 'ZombieManager.Update']}},
-              'types': [TYPE], 'maps': maps}
+    output = publication(BUILD, maps, receipt['sceneOrder']['assetSha256'], {'mapEquivalenceReceiptSha256': sha(args.receipt)})
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(output, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf8')
     counts = [len(result['markers']) for result in maps if result['audit']['selectedRoots']]

@@ -692,6 +692,16 @@ async function initializeViewer() {
     // or unavailable. Load it after the local import handlers have been installed.
     const { TrailScene } = await import("./scene.js");
     viewer = new TrailScene($("sceneCanvas"));
+    // Fetch the same synchronized pools and motion as the player HUD.
+    // A 31 Hz position update does not refresh an old stamina reading.
+    viewer.routeVitals = (trace,id,t)=>{
+      if (!trace || trace!==state.trace || !Number.isFinite(t)) return null;
+      const player=tracePlayerStateAtTime(trace,id,t);
+      const movement=player.movement ?? (state.watch?.active && state.watch.trace===trace
+        ? state.watch.client?.movementAt?.(id,t,player.sample?.activeSegment) : null);
+      const fresh=Number.isFinite(player.telemetryTime) && t-player.telemetryTime<=1.5;
+      return {movement,telemetry:fresh ? player.telemetry : null,navigationStatus:player.status};
+    };
     window.viewer = viewer; // debug/QA hook: camera scripts and console tooling
     window.__ptState = state; // debug/QA hook: playback/live diagnostics
     await renderData();

@@ -77,3 +77,20 @@ test("unavailable storage, malformed saved data and denied clipboard cannot brea
   f.copy.dispatchEvent(new Event("click")); await new Promise(resolve => setImmediate(resolve));
   assert.match(f.copy.textContent, /长按/); assert.equal(f.state().mapStatus, "loading"); f.diagnostics.dispose();
 });
+
+test("a slow map gives the view back when ready unless the user interacted", t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const mode of ["slow", "opened", "interacted", "error"]) {
+    const f = fixture();
+    f.emit("peaktrail-map-status", { status: "loading", segment: 2 });
+    if (mode === "opened") f.panel.open = true;
+    now += 16_000;
+    for (const tick of f.timers) tick();
+    assert.equal(f.panel.open, true);
+    if (mode === "interacted") f.panel.dispatchEvent(new Event("click"));
+    f.emit("peaktrail-map-status", { status: mode === "error" ? "error" : "ready", segment: 2 });
+    assert.equal(f.panel.open, mode !== "slow");
+    f.diagnostics.dispose();
+  }
+});

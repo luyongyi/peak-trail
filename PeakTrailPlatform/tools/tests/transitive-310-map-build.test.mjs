@@ -38,7 +38,7 @@ test("3.1 derived identities preserve the retained 3.0.1 canonical source and al
       assert.equal(after.maps[i].sceneName,before.maps[i].sceneName);
     }
   }
-  const catalog=await parse(join(maps,"catalog.json"));assert.equal(catalog.activeGameBuildId,"26542162");
+  const catalog=await parse(join(maps,"catalog.json"));assert.equal(catalog.activeGameBuildId,"27441198");
   assert.equal(catalog.mapPacks.filter(value=>String(value.gameBuildId)==="26542162").length,208);
   assert.equal(catalog.mapPacks.filter(value=>String(value.gameBuildId)==="26155610").length,208);
 });

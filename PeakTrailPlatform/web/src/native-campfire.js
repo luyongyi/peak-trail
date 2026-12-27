@@ -3,7 +3,7 @@
 // duplicate mesh names, co-located terrain, and display/world transforms.
 export function nativeCampfireSpec(index, mapPack, layer) {
   // 26155610 is the independently verified source of the 3.1 GLBs.
-  if (mapPack?.identityVersion !== 3 || !['26542162', '26155610'].includes(String(mapPack.gameBuildId))
+  if (mapPack?.identityVersion !== 3 || !['26542162', '26155610', '27441198'].includes(String(mapPack.gameBuildId))
       || !/^sha256-[0-9a-f]{64}$/.test(mapPack.mapPackId)
       || !Number.isInteger(layer?.segment) || layer.segment < 0 || layer.segment > 3
       || !/^[0-9a-f]{64}$/.test(layer.geometrySha256)) return null;

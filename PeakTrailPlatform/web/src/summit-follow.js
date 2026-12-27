@@ -1,11 +1,11 @@
 import { latestLifeEventBefore, tracePlayerStateAtTime } from "./protocol.js";
 
-// PEAK 3.1.0. All 208 source scenes have ReachedPeak at [0,1187.7,2134.5].
+// PEAK 3.1 and 3.2. All 208 source scenes have ReachedPeak at [0,1187.7,2134.5].
 // The two audited PeakHandler variants share their Final Bridge and flare box
 // transforms, translated by -13.3 m on X for the Citadel.
 export function summitLandmarks(mapPack) {
   const peak = mapPack?.mapPeak;
-  if (String(mapPack?.gameBuildId) !== "26542162" || peak?.authority !== "serialized-peak-handler"
+  if (!["26542162", "27441198"].includes(String(mapPack?.gameBuildId)) || peak?.authority !== "serialized-peak-handler"
       || peak.segment !== 4 || !peak.collisionBounds) return null;
   const xOffset = peak.rootName === "Peak_Kiln Variant" ? 0 : peak.rootName === "Peak" ? -13.3 : null;
   if (xOffset === null) return null;

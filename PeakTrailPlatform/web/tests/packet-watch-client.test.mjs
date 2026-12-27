@@ -40,6 +40,11 @@ test("polled player movement is read at the playhead for the same epoch, actor a
   assert.equal(client.movementAt("p1", 3.1, 0), null);
   client.consume(payload({ sceneEpoch: 2, manifest: current, movements: [move(2000, "private")] }));
   assert.equal(client.movementAt("p1", 3.1, 1), null);
+  const updated = { ...current, gameBuildId: "27441198", gameVersion: "3.2.0" };
+  client.consume(payload({ sceneEpoch: 3, manifest: updated, movements: [move(2000, "climbing")] }));
+  assert.equal(client.movementAt("p1", 2.2, 1), "climbing");
+  client.consume(payload({ sceneEpoch: 4, manifest: { ...updated, gameVersion: "3.1.0" }, movements: [move(2000, "climbing")] }));
+  assert.equal(client.movementAt("p1", 2.2, 1), null);
 });
 
 test("one second cookie polling snapshots first, emits only new records, and preserves freshness on duplicates", async () => {

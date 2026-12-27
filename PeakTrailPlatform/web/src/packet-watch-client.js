@@ -7,11 +7,13 @@ export function parseCaptureId(value) {
 const ACTIVE = new Set(["connecting", "recording", "stopping"]);
 const STATUSES = new Set([...ACTIVE, "completed", "cancelled", "failed", "interrupted", "expired"]);
 const MOVEMENTS = new Set(["rope", "climbing", "sprinting", "grounded", "off-ground"]);
+const routeProjection = manifest => manifest?.gameBuildId === "26542162"
+  || (manifest?.gameBuildId === "27441198" && manifest.gameVersion === "3.2.0");
 const sequence = value => Number.isSafeInteger(value) && value >= 0;
 const inRange = (value, limit) => Number.isFinite(value) && Math.abs(value) <= limit;
 
 function readAttackActions(rows, manifest, after, scope) {
-  if (manifest?.gameBuildId !== "26542162" || !Array.isArray(rows) || rows.length > 256) return [];
+  if (!routeProjection(manifest) || !Array.isArray(rows) || rows.length > 256) return [];
   const participants = new Set(manifest.participants?.map(p => p.playerId));
   const changes = [];
   const frog = scope === "frog_target";
@@ -36,7 +38,7 @@ function readAttackActions(rows, manifest, after, scope) {
 
 function readGroundedFrogs(projection, manifest) {
   const { frogs, lastPacketSeconds } = projection;
-  if (manifest?.gameBuildId !== "26542162" || !inRange(lastPacketSeconds, 1e9)
+  if (!routeProjection(manifest) || !inRange(lastPacketSeconds, 1e9)
       || lastPacketSeconds < 0 || !Array.isArray(frogs) || frogs.length > 128) return null;
   const t = lastPacketSeconds * 1000;
   const objects = [], seen = new Set();
@@ -198,7 +200,7 @@ export class PacketWatchClient {
     const actions = [...condorActions, ...frogActions];
     const frogRecord = readGroundedFrogs(projection, manifest);
     const frogFingerprint = frogRecord && JSON.stringify(frogRecord.objects);
-    if (manifest?.gameBuildId === "26542162" && Array.isArray(projection.movements) && projection.movements.length <= 1024) {
+    if (routeProjection(manifest) && Array.isArray(projection.movements) && projection.movements.length <= 1024) {
       const participants = new Set(manifest.participants?.map(p => p.playerId));
       for (const row of projection.movements) {
         if (!row || !participants.has(row.playerId) || !MOVEMENTS.has(row.movement) || !Number.isFinite(row.t) || row.t < 0

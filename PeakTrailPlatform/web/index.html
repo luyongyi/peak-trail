@@ -2,10 +2,11 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <meta name="peak-platform-routes" content="./data/maps/ascent/27441198/" data-format="PWL2" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
-      content="用 PEAK 3.1 的 8 位房间号在网页查看队伍位置和路线。"
+      content="查看 PEAK 3.2 每日地图和攀登路线，输入房间号跟随队友。"
     />
     <meta name="theme-color" content="#0b1010" />
     <meta name="referrer" content="no-referrer" />
@@ -314,6 +315,7 @@
               <span class="analysis-overlay-note"><i class="trail-key-visible"></i>可见轨迹 <i class="trail-key-occluded"></i>遮挡轨迹 · 淡色透视</span>
             </div>
             <div class="viewport-layer-actions">
+            <button id="platformRouteToggle" class="camera-text-button" type="button" aria-pressed="false" aria-controls="sceneCanvas" hidden>攀登路线</button>
             <details class="map-loot-menu" id="mapLootMenu" name="map-tools" hidden>
               <summary class="camera-text-button" title="箱子、固定物品与水豚的光柱标记">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v10l-8 4-8-4V7l8-4Zm-8 4 8 4 8-4M12 11v10M8 5l8 4" /></svg>

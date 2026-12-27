@@ -1798,7 +1798,7 @@ export function selectDailyMapPack(catalog, daily) {
   if (daily.gameBuildId != null && String(daily.gameBuildId).trim() !== activeBuildId) return null;
   // Unbound 2.x observations use a 21-map pool; the same index means a
   // different scene in 3.0. Require the resolver's verified build binding.
-  if (["26134529", "26155610", "26542162"].includes(activeBuildId) && daily.gameBuildId == null) return null;
+  if (["26134529", "26155610", "26542162", "27441198"].includes(activeBuildId) && daily.gameBuildId == null) return null;
 
   const candidates = catalog.mapPacks.filter((entry) => {
     if (!validCatalogEntry(entry)) return false;
@@ -1906,7 +1906,7 @@ export function assessCompatibility(manifest, mapPack) {
   // Verified exports retain Unity's literal bundleVersion suffix; packet
   // profiles use the clean version. Each spelling exception belongs to one
   // exact build pair and never rewrites either signed manifest identity.
-  const exportedVersion = ({ "26155610": "3.0.1", "26542162": "3.1.0" })[String(manifest.gameBuildId)];
+  const exportedVersion = ({ "26155610": "3.0.1", "26542162": "3.1.0", "27441198": "3.2.0" })[String(manifest.gameBuildId)];
   const versionForComparison = value => exportedVersion && String(manifest.gameBuildId) === String(mapPack.gameBuildId)
     && value === `${exportedVersion}--logFile` ? exportedVersion : String(value);
   compare("gameVersion", "游戏版本", versionForComparison);

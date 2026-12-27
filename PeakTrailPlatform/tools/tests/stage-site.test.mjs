@@ -59,6 +59,8 @@ test("stage enriches exact-pack sidecars, deduplicates enclosures, allowlists as
   await Promise.all([
     copyFile(resolve(platformSource, "tools", "stage-site.mjs"), resolve(tools, "stage-site.mjs")),
     copyFile(resolve(platformSource, "server", "map-alignment.mjs"), resolve(platform, "server", "map-alignment.mjs")),
+    copyFile(resolve(platformSource, "tools", "lib", "ascent-assets.mjs"), resolve(tools, "lib", "ascent-assets.mjs")),
+    copyFile(resolve(platformSource, "web", "src", "platform-lite.js"), resolve(platform, "web", "src", "platform-lite.js")),
     copyFile(resolve(platformSource, "tools", "lib", "game-assets.mjs"), resolve(tools, "lib", "game-assets.mjs")),
     copyFile(resolve(platformSource, "tools", "lib", "player-visualization.mjs"), resolve(tools, "lib", "player-visualization.mjs")),
     copyFile(resolve(platformSource, "tools", "lib", "local-paths.mjs"), resolve(tools, "lib", "local-paths.mjs")),

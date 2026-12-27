@@ -184,7 +184,7 @@ class NavigationUiExporter(base.Exporter):
         return result
 
     def run_ui(self):
-        if self.build != "26542162":
+        if self.build not in ("26542162", "27441198"):
             raise ValueError("The compact stamina layout/material contract must be audited for a different game build")
         catalog_path = self.root / "catalog.json"
         catalog = json.loads(catalog_path.read_text(encoding="utf8"))

@@ -91,6 +91,14 @@ const registries = new Map([
   }],
 ]);
 
+// Verified using the 3.2 installed materials and shader states in
+// tools/offline-maps/source-effect-materials.27441198.json. Both AntiSphere
+// shaders now also declare _Tint (zero); their depth/alpha controls match.
+registries.set('27441198', Object.fromEntries(
+  Object.entries(registries.get('26542162')).map(([key, effect]) =>
+    [key, { ...effect, evidenceBuildId: 27441198 }])
+));
+
 export function supportsSourceEffect(buildId, materialName, shader) {
   const registry = registries.get(String(buildId));
   return Boolean(registry && Object.hasOwn(registry, materialName) && registry[materialName].shader === shader);

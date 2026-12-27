@@ -145,7 +145,7 @@ export function createMapLootLoader({ fetchImpl = globalThis.fetch, baseUrl = ne
       raw = mapRaw;
     }
     const survey = normalizeMapLoot(raw, mapPack);
-    if (survey && build === "26542162") {
+    if (survey && ["26542162", "27441198"].includes(build)) {
       // The native item survey already includes the Frog spawners. Promote
       // these same coordinates into the default animal layer exactly once.
       const gloom = mapPack.layers?.find(layer => layer.segment === 3 && String(layer.biome).toLowerCase() === "swamp");

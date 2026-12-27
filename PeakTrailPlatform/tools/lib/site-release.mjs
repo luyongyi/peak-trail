@@ -101,9 +101,8 @@ export function siteStagingProfile(argv = [], { preview = false, configuredProfi
 export function checkSiteBudget(totalBytes, { preview = false, profile = "pages" } = {}) {
   if (!Number.isSafeInteger(totalBytes) || totalBytes < 0) throw new Error("Invalid staged site size");
   siteStagingProfile(["--profile", profile], { preview });
-  // 3.0.1 retains both 208-map identities for live and historical recordings.
-  // Verified identical geometry shares immutable blobs; this bounds the logical
-  // release size. The physical pool and disk headroom are audited separately.
+  // Pooled staging supplies distinct stored bytes after inspecting actual
+  // hard links. All other publishers supply their full logical site size.
   const limit = profile === "server" ? 20_000_000_000 : 1_000_000_000;
   if (!preview && totalBytes > limit)
     throw new Error(`Staged public site is ${totalBytes} bytes, above the ${profile === "server" ? "server 20 GB" : "conservative GitHub Pages 1 GB"} budget. Review storage capacity and published resources before public staging.`);

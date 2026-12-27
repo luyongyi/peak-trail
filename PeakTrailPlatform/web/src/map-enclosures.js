@@ -48,7 +48,7 @@ export function chapterEnclosures(mapPack, layer, { includeContext = false } = {
   const route = mapPack.route;
   // 3.1 static-source equivalence: data/maps/verified-builds/26542162/equivalence.json.
   // Every shell still binds to its own build, scene and source digest above.
-  if (!includeContext || mapPack.identityVersion !== 3 || !['25306743', '25739797', '26134529', '26155610', '26542162'].includes(String(mapPack.gameBuildId))
+  if (!includeContext || mapPack.identityVersion !== 3 || !['25306743', '25739797', '26134529', '26155610', '26542162', '27441198'].includes(String(mapPack.gameBuildId))
       || route?.authority !== 'serialized-map-handler' || layer.segment !== 3) return own;
   const current = route.segments?.find(entry => entry.index === 3);
   const next = route.segments?.find(entry => entry.index === 4);

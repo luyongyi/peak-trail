@@ -19,8 +19,9 @@ from UnityPy.helpers.TypeTreeGenerator import TypeTreeGenerator
 from UnityPy.helpers.MeshHelper import MeshHandler
 
 
-# Audited W/Character bytecode and M_CrabHat are identical in builds 26155610
-# and 26542162. A different source must be audited before this bake is reused.
+# The 3.2 material has different serialized references. The complete shader
+# bytecode, saved properties and resolved texture bytes match the 3.1 bake.
+CRAB_MATERIAL_32 = "bfb389f08ecfd8ecf12381c072ccbd27cf243c9783868ef4ae1244cf4c1611c6"
 CRAB_MATERIAL_SHA256 = "936fdee28de161984266a506148d2f27e8efaa70ab56652f2daa1d7e6f17ae34"
 CHARACTER_SHADER_SHA256 = "1c35605dc84db7077d1217f0a49d95b7d07533a578e4b167bb18685cc35a4d28"
 
@@ -176,11 +177,12 @@ class Exporter:
 
     def bake_hat_material(self, origin, pointer, handler, material):
         """Repair only the source-verified Crab albedo, never a generic tint guess."""
-        if self.build not in ("26155610", "26542162"): return material
+        if self.build not in ("26155610", "26542162", "27441198"): return material
         obj = self.resolve(origin, pointer)
         if obj is None or material.get("name") != "M_CrabHat": return material
         shader = obj.read().m_Shader.deref()
-        if (hashlib.sha256(obj.get_raw_data()).hexdigest() != CRAB_MATERIAL_SHA256
+        expected = CRAB_MATERIAL_32 if self.build == "27441198" else CRAB_MATERIAL_SHA256
+        if (hashlib.sha256(obj.get_raw_data()).hexdigest() != expected
                 or hashlib.sha256(shader.get_raw_data()).hexdigest() != CHARACTER_SHADER_SHA256):
             raise ValueError("Crab source material/shader changed; audit its albedo before export")
         if handler.m_UV1 or handler.m_Colors:
@@ -207,7 +209,7 @@ class Exporter:
         Image.fromarray(bake_crab_pixels(source_pixels, layer_color, hue_delta, floats["_HueStr"])).save(self.root / path)
         return {**material, "color": [1, 1, 1, material["color"][3]], "colorSpace": "linear", "texture": path,
             "sourceProperties": {"shader": "W/Character", "materialAsset": obj.assets_file.name,
-                "materialPathId": obj.path_id, "materialSha256": CRAB_MATERIAL_SHA256,
+                "materialPathId": obj.path_id, "materialSha256": expected,
                 "shaderSha256": CHARACTER_SHADER_SHA256,
                 "textures": [{"property": "_MainTex", "asset": source_texture}],
                 "albedoBake": "character-crab-static-uv1-v1", "layerUv": [0, 0], "layerSamples": sources,

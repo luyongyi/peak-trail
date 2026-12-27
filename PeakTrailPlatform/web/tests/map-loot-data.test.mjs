@@ -236,13 +236,16 @@ test('every catalog map has its own versioned survey without reusing another bui
   const enabled = catalog.mapPacks.filter(entry => entry.enabled !== false);
   const verified = await readMapLootSource(fileURLToPath(new URL('../../data/maps/', import.meta.url)), '26155610');
   const currentVerified = await readMapLootSource(fileURLToPath(new URL('../../data/maps/', import.meta.url)), '26542162');
-  assert.ok(verified && currentVerified);
-  const surveyed = [...surveys.flatMap(({ survey }) => survey.maps), ...currentIndex.maps, ...verified.raw.maps, ...currentVerified.raw.maps];
-  assert.equal(enabled.length, 666);
-  assert.equal(surveyed.length, 666);
+  const shipped = await readMapLootSource(fileURLToPath(new URL('../../data/maps/', import.meta.url)), '27441198');
+  assert.ok(verified && currentVerified && shipped);
+  assert.equal(shipped.raw.maps.length, 208);
+  assert.deepEqual(new Set(shipped.raw.maps.map(m => m.sourceSceneSha256)).size, 208);
+  const surveyed = [...surveys.flatMap(({ survey }) => survey.maps), ...currentIndex.maps, ...verified.raw.maps, ...currentVerified.raw.maps, ...shipped.raw.maps];
+  assert.equal(enabled.length, 874);
+  assert.equal(surveyed.length, 874);
   assert.deepEqual(surveyed.map(map => map.mapPackId).sort(), enabled.map(map => map.mapPackId).sort());
-  assert.equal(new Set(surveyed.map(map => map.mapPackId)).size, 666);
-  assert.equal(String(catalog.activeGameBuildId), '26542162');
+  assert.equal(new Set(surveyed.map(map => map.mapPackId)).size, 874);
+  assert.equal(String(catalog.activeGameBuildId), '27441198');
   const [older, current] = surveys.map(({ survey }) => survey);
   for (const map of current.maps) {
     const oldMap = older.maps.find(old => old.sceneName === map.sceneName);

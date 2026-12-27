@@ -1,11 +1,13 @@
 import { kilnPeakSupportData } from "./kiln-peak-support-data.js";
 
-const geometryHashes = new Set(kilnPeakSupportData.geometrySha256);
+import { kilnGeometry32 } from "./kiln-peak-support-data-32.js";
+
+const geometryHashes = new Map([[kilnPeakSupportData.buildId,new Set(kilnPeakSupportData.geometrySha256)],
+  ["27441198",new Set(kilnGeometry32)]]);
 
 /** Match native source renderer identity, never all rocks sharing a material. */
 export function kilnPeakSupports(layer, buildId, document) {
-  if (String(buildId) !== kilnPeakSupportData.buildId || layer?.segment !== 4
-      || !geometryHashes.has(layer.geometrySha256?.toLowerCase())) return null;
+  if (layer?.segment !== 4 || !geometryHashes.get(String(buildId))?.has(layer.geometrySha256?.toLowerCase())) return null;
   const names = document.nodes?.map(node => document.meshes?.[node.mesh]?.name) || [];
   const cutY = kilnPeakSupportData.platformMinY - kilnPeakSupportData.collarDepth;
   return {

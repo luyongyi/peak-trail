@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readAscentAssets, stageAscentAssets } from "./lib/ascent-assets.mjs";
 import { readGameAssets, readMergedGameAssets } from "./lib/game-assets.mjs";
 import { requirePublishedCharacterAssets } from "./lib/player-visualization.mjs";
 import { localAssetHint, localAssetPaths } from "./lib/local-paths.mjs";
@@ -150,6 +151,8 @@ for (const entry of catalog.mapPacks) {
   mapPacks.push({ mapPackId, sourceDirectory, manifestPath, files, manifest, route, mapFog, mapWater, mapEnclosures, mapPeak });
 }
 
+const ascentFiles = await readAscentAssets(mapPacks, mapsDirectory, localAssetPaths.assetRootDirectory);
+
 // Supply and animal surveys must match each canonical map before publication.
 const lootCatalogs = new Map();
 for (const build of new Set(mapPacks.map(pack => String(pack.manifest.gameBuildId)))) {
@@ -180,6 +183,7 @@ for (const build of new Set(mapPacks.map(pack => String(pack.manifest.gameBuildI
 await rm(outputDirectory, { recursive: true, force: true });
 await mkdir(outputDirectory, { recursive: true });
 await mkdir(resolve(outputDirectory, "data", "maps"), { recursive: true });
+await stageAscentAssets(ascentFiles, outputDirectory);
 for (const [build, { index, chunks }] of lootCatalogs) {
   await writeFile(resolve(outputDirectory, "data", "maps", `loot.${build}.json`), JSON.stringify(index) + "\n");
   await mkdir(resolve(outputDirectory, "data", "maps", "loot", build), { recursive: true });
@@ -270,22 +274,35 @@ for (const reference of itemEventAssets?.files ?? []) {
 }
 await writeFile(resolve(outputDirectory, ".nojekyll"), "", "utf8");
 
-let totalBytes = 0;
-let fileCount = 0;
+let totalBytes = 0, storedBytes = 0, fileCount = 0;
+const publicAssetPool = assetWriter.stats();
+// 3.0.1 and 3.1 share verified assets. Charge a single staged inode once
+// only on the pooled server. Copies and Pages still count in full.
+const pooledInodes = profile === "server" && publicAssetPool.enabled ? new Set() : null;
 async function measure(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = resolve(directory, entry.name);
     if (entry.isDirectory()) await measure(path);
-    else if (entry.isFile()) { totalBytes += (await stat(path)).size; fileCount++; }
+    else if (entry.isFile()) {
+      const file = await stat(path, { bigint: true });
+      const bytes = Number(file.size);
+      fileCount++;
+      totalBytes += bytes;
+      if (pooledInodes && file.nlink > 1n && file.ino !== 0n) {
+        const id = `${file.dev}:${file.ino}`;
+        if (pooledInodes.has(id)) continue;
+        pooledInodes.add(id);
+      }
+      storedBytes += bytes;
+    }
   }
 }
 await measure(outputDirectory);
-checkSiteBudget(totalBytes, { preview, profile });
+checkSiteBudget(storedBytes, { preview, profile });
 console.log(`Staged ${preview ? "local preview (not a public release; GitHub Pages budget not applied)" : `${profile} public site`} at ${outputDirectory}`);
 console.log(`${fileCount} files, ${(totalBytes / 1_000_000).toFixed(1)} MB; ${catalog.mapPacks.length} map packs. No private recordings are staged.`);
-const publicAssetPool = assetWriter.stats();
-if (publicAssetPool.enabled) console.log(`Public asset pool: ${JSON.stringify(publicAssetPool)}`);
-return { outputDirectory, release: downloadRelease, releases: downloads.map(item => item.release), product: downloadOptions.product, preview, profile, fileCount, totalBytes, publicAssetPool };
+if (publicAssetPool.enabled) console.log(`Public asset pool: ${JSON.stringify({ ...publicAssetPool, storedBytes })}`);
+return { outputDirectory, release: downloadRelease, releases: downloads.map(item => item.release), product: downloadOptions.product, preview, profile, fileCount, totalBytes, storedBytes, publicAssetPool };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

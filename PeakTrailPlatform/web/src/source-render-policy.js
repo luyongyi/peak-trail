@@ -15,7 +15,7 @@ export function isSourceProjectionProxy(gameBuildId, materialName, shader) {
   // digest-bound ShadowsOnly node table below remains limited to its own build.
   // The 3.1 material and shader hashes for both decals are recorded in
   // data/maps/verified-builds/26542162/equivalence.json (externalMaterials).
-  return ["25306743", "25739797", "26134529", "26155610", "26542162"].includes(build) && shader === "Decal"
+  return ["25306743", "25739797", "26134529", "26155610", "26542162", "27441198"].includes(build) && shader === "Decal"
     && PROJECTED_DECALS.has(materialName);
 }
 
