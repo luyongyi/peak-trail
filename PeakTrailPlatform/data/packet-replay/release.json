@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "version": "2026.12.29.7",
+  "version": "2026.12.29.9",
   "gameVersion": "3.2.0",
   "gameBuildId": "27441198",
   "platform": "windows-x64",
   "filename": "peak-packet-replay-windows.zip",
   "downloadPath": "downloads/peak-packet-replay-windows.zip",
-  "bytes": 345689,
-  "sha256": "be78c3ca71a38ecb617ac01ccc26d6e343b704ec7dbd0180751d692fd5304325",
-  "artifactUrl": "https://github.com/luyongyi/peak-trail/releases/download/packet-replay-windows-2026.12.29.7/peak-packet-replay-windows.zip"
+  "bytes": 346281,
+  "sha256": "2b2900f5fa309e5a820713f5adae686f5a56800309b5a896accd76d100d2bd9f",
+  "artifactUrl": "https://github.com/luyongyi/peak-trail/releases/download/packet-replay-windows-2026.12.29.9/peak-packet-replay-windows.zip"
 }
