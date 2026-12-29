@@ -1,5 +1,5 @@
-// Each PWL2 overview embeds the SHA-256 of one fallback graph. Older
-// PWL1 previews remain readable but cannot start background graph requests.
+// PWL3 pairs a precomputed camp path with the base graph and its local
+// contacts. PWL1/2 remain readable for previews and older data stores.
 // Positions are Unity hip coordinates in metres. Project to viewer space once.
 export const LITE_BUILD = 27441198;
 export const LITE_KINDS = ["shore","tropics","roots","mesa","alpine","caldera","swamp","kiln","temple"];
@@ -65,13 +65,15 @@ export function readLiteRoute(bytes,spec) {
   const stage = bytes[10], kind = bytes[11];
   const n = header.getUint16(12,true), count = header.getUint16(14,true);
   const source = Array.from(bytes.subarray(16,48),b => b.toString(16).padStart(2,"0")).join("");
-  const paired=header.getUint32(0,true)===0x324c5750;
+  const camp=header.getUint32(0,true)===0x334c5750;
+  const paired=camp || header.getUint32(0,true)===0x324c5750;
   requireData((paired || header.getUint32(0,true)===0x314c5750) && build===LITE_BUILD && slot<208
     && kind<9 && (kind+1>>1)===stage && n>0 && n<=8192 && count<=8192
     && spec.build===build && spec.slot===slot && spec.stage===stage && spec.kind===kind
     && spec.source===source);
   const graphSha=paired ? Array.from(bytes.subarray(48,80),b=>b.toString(16).padStart(2,"0")).join("") : null;
-  let cursor = paired ? 80 : 48;
+  const footingSha=camp ? Array.from(bytes.subarray(80,112),b=>b.toString(16).padStart(2,"0")).join("") : null;
+  let cursor=camp ? 112 : paired ? 80 : 48;
   const byte = () => { requireData(cursor<bytes.length); return bytes[cursor++]; };
   function nat() {
     let value=0;
@@ -90,8 +92,9 @@ export function readLiteRoute(bytes,spec) {
   }
   const points = [vec([0,0,0])], steps=[], feeders=[], jumps=[];
   for (let k=0;k<n;k++) {
-    const mask=byte(), from=points[k], to=vec(from);
-    const cost=mask&1 ? nat() : 0, flags=mask&1 ? byte() : 0;
+    const code=byte(), mask=camp ? code&31 : code, from=points[k], to=vec(from);
+    const cost=mask&1 ? nat() : 0, flags=mask&1 || camp && (code&32) ? byte() : 0;
+    requireData(!camp || !(code&32) || (!cost && flags>0 && flags<4));
     requireData(!(mask & ~31) && cost<=65535 && Boolean(cost)===Boolean(mask&1)
       && !(flags&20) && (!(mask&24) || mask===8 || mask===16) && (!(mask&6) || cost>0));
     const path=[from];
@@ -108,12 +111,12 @@ export function readLiteRoute(bytes,spec) {
         aim=vec(from,100); credit=nat();
         requireData(credit>=100 && credit<=675 && distance(aim,from)<=5.01);
       }
-      for (let i=0;i<bends;i++) path.push(vec(path[path.length-1],100));
+      for (let i=0;i<bends;i++) path.push(vec(path[path.length-1],camp ? 1000 : 100));
     }
     path.push(to);
     const jump=Boolean((flags&8) || grip);
     requireData((!(flags&8) || cost===500 || cost===1800)
-      && Boolean(mask&4)===(kind===3 && jump));
+      && (mask&4 ? kind===3 && jump : camp || kind!==3 || !jump));
     let proof=null;
     if (mask&4) {
       const f=byte(), margin=byte();
@@ -132,6 +135,11 @@ export function readLiteRoute(bytes,spec) {
     const type = grip ? "grab" : jump ? cost===1800 ? "sprint" : "hop"
       : mask&8 ? "inspect" : mask&16 ? "down" : cost ? to[1]-from[1]>1 ? "climb" : "move" : "walk";
     const step={ k,from,to,path,cost,flags,type,grip,ms,aim,credit,ladder,proof,jump };
+    if (camp) {
+      step.narrow=Boolean(code&64);
+      step.braced=Boolean(code&128);
+      step.unconfirmed=kind===3 && jump && !proof;
+    }
     if (jump) {
       if (!grip) {
         const discriminant=V0*V0-2*G*(to[1]-from[1]);
@@ -159,7 +167,7 @@ export function readLiteRoute(bytes,spec) {
     feeders.push({ k:into, from, to });
   }
   requireData(cursor===bytes.length);
-  return {build,slot,stage,kind,source,points,steps,feeders,jumps,graphSha};
+  return {build,slot,stage,kind,source,points,steps,feeders,jumps,graphSha,...(camp?{footingSha}:{})};
 }
 
 // The first hold in a jumping grab is an airborne position. The resting
@@ -196,7 +204,7 @@ export function priceLite(step, state={}) {
   const bank=Math.round(10000*unit(extra));
   const shortage=Math.max(debit-green,cost-green-bank,0);
   const afterRest=Math.max(debit-cap,cost-cap-bank,0);
-  const caution=Boolean(step.drop || step.type==="inspect" || (step.flags&3)
+  const caution=Boolean(step.drop || step.unconfirmed || step.type==="inspect" || (step.flags&3)
     || step.proof && (!step.proof.ok || !step.proof.handoff || !step.proof.supported
         || step.proof.nearLimit || step.proof.margin<6));
   const risk=cost>0 && cost>=1.5*Math.max(1,cap+bank) ? 2 : shortage || caution ? 1 : 0;
@@ -270,8 +278,8 @@ function nearestFloor(route,p,previous) {
   return node<0 ? null : { node,feeder };
 }
 
-export function wallFraction(step,part,p) {
-  if(!step.grip && step.jump || step.grip && !step.proof?.handoff)return 1;
+export function wallFraction(step,part,p,aboveGrip=false) {
+  if(!step.grip && step.jump || step.grip && !aboveGrip && !step.proof?.handoff)return 1;
   let total=0,remaining=0;
   for(let i=step.grip;i<step.path.length-1;i++){
     const a=step.path[i],b=step.path[i+1],span=distance(a,b);

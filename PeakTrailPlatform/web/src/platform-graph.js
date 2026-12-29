@@ -1,5 +1,5 @@
 // PTN3 uses the same surveyed contacts as the local navigator. Read it
-// off the render thread, and only for a player who leaves the overview.
+// off the render thread. PWL2 keeps its legacy off-course-only fallback.
 import { LITE_BUILD, inflateStage, closest, followMotion, priceLite, wallFraction } from "./platform-lite.js";
 
 function check(ok) { if (!ok) throw new Error("Invalid stage graph"); }
@@ -9,27 +9,27 @@ const speed=2.2, recovery=2000;
 const runSpeed=5, runDrain=500; // metres/s and 1/100 of a point per second
 const gate=(value,def)=>Number.isFinite(value) ? Math.round(Math.max(0,Math.min(1,value))*10000) : def;
 
-export async function loadPlatformGraph(base,spec,sha) {
+export async function loadPlatformGraph(base,spec,sha,options) {
   check(/^[a-f\d]{64}$/.test(sha) && /^\d{3}-[0-4]\.pwl$/.test(spec.filename));
   const url=new URL(spec.filename.replace(/pwl$/,"ptn"),base);
   check(url.origin===self.location.origin);
   const response=await fetch(url,{credentials:"same-origin"});
   check(response.ok && Number(response.headers.get("Content-Length") || 0)<=524288);
-  return inflatePlatformGraph(await response.arrayBuffer(),spec,sha);
+  return inflatePlatformGraph(await response.arrayBuffer(),spec,sha,options);
 }
 
-export async function inflatePlatformGraph(bytes,spec,sha) {
+export async function inflatePlatformGraph(bytes,spec,sha,options) {
   check(bytes.byteLength>0 && bytes.byteLength<=524288);
   const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
   check(Array.from(digest,x=>x.toString(16).padStart(2,"0")).join("")===sha);
-  return readPlatformGraph(await inflateStage(bytes,524288,5242880),spec);
+  return readPlatformGraph(await inflateStage(bytes,524288,5242880),spec,options);
 }
 
 // Unity resolves the Citadel walls and summit in single precision. At
 // exactly 1165.70 m or at the rim, a double comparison can split one walk.
 const f32=Math.fround, centimetre=f32(.01);
 const crown=f32(1165.7), innerRadius2=f32(f32(18.45)**2);
-function ring(p) {
+export function ring(p) {
   const y=f32(p[1]);
   if (y<=806.5 || y>=crown) return 0;
   const x=f32(f32(p[0])-7), z=f32(f32(p[2])-2092.5);
@@ -37,7 +37,7 @@ function ring(p) {
   return r>=41**2 ? 0 : r<innerRadius2 ? 1 : 2;
 }
 
-export function readPlatformGraph(bytes,spec) {
+export function readPlatformGraph(bytes,spec,{raw=false}={}) {
   if (bytes instanceof ArrayBuffer) bytes=new Uint8Array(bytes);
   check(bytes instanceof Uint8Array && bytes.byteLength>=53 && bytes.byteLength<=5242880);
   const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -99,7 +99,9 @@ export function readPlatformGraph(bytes,spec) {
   }
   check(at===bytes.length);
   const g={kind,n,start,pos,point,fee,bits,next,alternative,tracks,data};
-  buildPlatforms(g);
+  // The complete graph uses both exits, including alternate exits which
+  // could cycle in a greedy tree. The reverse policy resolves these safely.
+  if (!raw) buildPlatforms(g);
   return g;
 }
 
@@ -253,13 +255,23 @@ export function graphStep(g,e) {
     if (code&32) { aim=point(); credit=data.getUint16(at,true); at+=2; }
     for (let b=0;b<turns;b++) path.push(point());
   }
+  const detail=g.detail?.get(e);
+  if (detail) {
+    path.push(...detail.bends);
+    ({grip,ms,aim,credit}=detail);
+  }
   path.push(to);
   const jump=Boolean(grip || (flags&8));
   const type=grip ? "grab" : jump ? cost===1800 ? "sprint" : "hop"
     : cost ? to[1]-from[1]>1 ? "climb" : "move" : "walk";
-  // Only PWL2 has the additional jump validation and handhold evidence.
-  // The graph can direct an approach but cannot award technique credit.
+  // Only the paired overview carries the extra Mesa jump evidence.
+  // A graph edge alone cannot award a technique credit.
   const step={k:i,edge:e,path,from,to,cost,flags,type,ladder,grip,ms,aim,credit,jump,proof:null,branch:true};
+  if (detail?.entry) { step.entry=detail.entry; step.hold=detail.hold; }
+  if (g.support) {
+    step.narrow=Boolean(g.support[g.next[e]]);
+    step.braced=Boolean(g.support[i]);
+  }
   if (jump) {
     if (!grip) step.ms=Math.round(1000*(5.72+Math.sqrt(Math.max(0,5.72**2-38*(to[1]-from[1]))))/19);
     step.landing=path[grip || path.length-1];

@@ -5,5 +5,8 @@
 *.jpg binary
 *.webp binary
 *.woff2 binary
+*.pwc binary
+*.pwo binary
+*.json.gz binary
 # Preserve upstream source verbatim, including its whitespace conventions.
 PeakTrailPlatform/vendor/** -whitespace

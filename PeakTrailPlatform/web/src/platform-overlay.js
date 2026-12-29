@@ -56,7 +56,7 @@ export function createPlatformOverlay(scene) {
   const doc = scene.canvas.ownerDocument;
   const tag = doc?.querySelector?.('meta[name="peak-platform-routes"]');
   const path = tag?.content;
-  const compact = tag?.dataset?.format === "PWL2";
+  const compact = ["PWL2","PWL3"].includes(tag?.dataset?.format);
   const button = doc?.getElementById?.("platformRouteToggle");
   if (!path || !button || typeof DecompressionStream !== "function" || !compact) return null;
   const base = new URL(path, doc.baseURI);
@@ -154,23 +154,25 @@ export function createPlatformOverlay(scene) {
           busy=false;
           if (data.epoch===epoch) reply=data;
         };
-        current.postMessage({base:base.href,spec,sha:route.graphSha});
+        current.postMessage({base:base.href,spec,sha:route.graphSha,footingSha:route.footingSha,
+          jumps:route.footingSha && route.kind===3 ? route.jumps : undefined});
       } catch { fail(); }
     }
     if (ready && !busy) {
       busy=true;
       worker.postMessage({epoch,pos,state});
     }
-    if (!reply?.guide || reply.epoch!==epoch || reply.movement!==state.movement || Math.hypot(...pos.map((v,i)=>v-reply.pos[i]))>1.6) return null;
+    if (!reply || reply.epoch!==epoch || reply.movement!==state.movement || Math.abs(reply.t-state.t)>.5
+        || Math.hypot(...pos.map((v,i)=>v-reply.pos[i]))>1.6) return undefined;
     return reply.guide;
   }
 
   function updatePlayer(sample) {
     const {capacity,ratio}=staminaLayout(sample.telemetry,sample.navigationStatus);
     const extra=staminaLayout(sample.telemetry,sample.navigationStatus,true);
-    const state={capacity:capacity??1,stamina:ratio??1,extra:extra.ratio??0,
+    const state={capacity:capacity??1,stamina:ratio??1,extra:extra.ratio??0,t:sample.t,
+      heating:Array.isArray(sample.navigationStatus?.values) && sample.navigationStatus.values.some(x=>x?.type==="Hot" && x.staminaBlock>0),
       techniques:ratio!=null && capacity!=null,movement:sample.movement,yaw:sample.yaw};
-    const onCourse=painter.liteGuide(route,sample.pos,{...state,previous:offCourse ? null : guide});
     const withMeter=result=>{
       if (result?.step && !state.techniques) {
         // A delayed telemetry update is not a full stamina bar.
@@ -178,7 +180,14 @@ export function createPlatformOverlay(scene) {
       }
       return result;
     };
-    if (onCourse || !sample.pos || sample.movement==="rope" || !sample.pos.every(Number.isFinite) ||
+    if (route.footingSha && sample.pos?.length===3 && sample.pos.every(Number.isFinite)) {
+      // Follow the player's current platform even next to the overview line.
+      // A valid null (rope, arrival) takes precedence over stale directions.
+      const result=branch(sample.pos,state);
+      if (result!==undefined && ready) return withMeter(result);
+    }
+    const onCourse=painter.liteGuide(route,sample.pos,{...state,previous:offCourse ? null : guide});
+    if (route.footingSha || onCourse || !sample.pos || sample.movement==="rope" || !sample.pos.every(Number.isFinite) ||
         Math.hypot(...sample.pos.map((v,i)=>v-route.points.at(-1)[i]))<1.15) {
       if (offCourse) { offCourse=false; epoch++; reply=null; }
       return withMeter(onCourse);
@@ -219,7 +228,7 @@ export function createPlatformOverlay(scene) {
       const sample=state?.navigationSample;
       if (!player?.group.visible || !sample || !state.followable || state.ghost || state.directionOnly ||
           (Number.isInteger(sample.segment) && sample.segment!==scene.activeSegment)) {
-        if (!canvas.hidden || guide || offCourse) reset();
+        if (!canvas.hidden || guide || offCourse || reply || busy) reset();
         return;
       }
       if (lastPlayer!==player || target!==scene.followTargetId || sample.t<previousTime || sample.t-previousTime>1) reset();

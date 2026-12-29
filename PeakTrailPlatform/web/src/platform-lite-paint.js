@@ -9,7 +9,7 @@ const zh=(cn,en)=>cn;
 export function moveLabel(step,tr=zh) {
   if (step.type==="inspect") return tr("确认落脚","Check footing");
   if (step.type==="down") return tr("下台阶","Step down");
-  if (step.proof && !step.proof.ok) return tr("确认落点","Check landing");
+  if (step.unconfirmed || step.proof && !step.proof.ok) return tr("确认落点","Check landing");
   if (step.type==="grab") return step.proof && !step.proof.handoff ? tr("跳抓 · 留意接墙","Check grip") : tr("跳起抓墙","Jump + grab");
   if (step.type==="sprint") return step.proof?.extra ? tr("可冲刺跳","Run option") : tr("冲刺跳","Sprint jump");
   if (step.type==="hop") return step.proof?.extra ? tr("可短跳","Hop option") : tr("普通跳","Jump");
@@ -22,6 +22,8 @@ export function moveLabel(step,tr=zh) {
 export function stepHint(guide,tr=zh) {
   const s=guide.step;
   if (guide.unknownMeter && guide.phase!=="flight") return tr("确认体力","Check stamina");
+  if (guide.brace) return tr("贴墙回体","Brace & rest");
+  if (guide.finish) return tr("末段可试攀跳","Try a final boost");
   if (guide.phase==="wall" && guide.nearLip) return tr("上沿可试攀跳","Try a final boost");
   if (guide.phase==="approach" && guide.usePush && !guide.release) return guide.useHigh
     ? tr("高抓＋末段攀跳","High grip + boost") : tr("末段可攀跳","Finish with a boost");
@@ -31,6 +33,7 @@ export function stepHint(guide,tr=zh) {
   if (guide.phase==="wall" && guide.shortage>0) return tr("体力吃紧","Low stamina");
   if (guide.phase==="wall") return s.proof?.handoff===false ? tr("确认后续抓点","Check next hold") : tr("继续上攀","Keep climbing");
   if (!guide.useHigh && !guide.usePush && guide.shortage>0) return guide.afterRest>0 ? tr("体力不足 · 换路线","Need another route") : tr("先回体","Rest first");
+  if (s.narrow && guide.phase==="approach") return tr("小平台","Narrow ledge");
   if (guide.release) return tr("松开冲刺","Release sprint");
   if (s.drop) return tr("注意落差","Long drop");
   if (s.type==="sprint" && s.proof?.align && guide.launch>1500) return tr("对正助跑","Line up first");
@@ -128,12 +131,17 @@ export function paintLiteStep(ctx,guide,project,width,height,{tr=zh,labels=true,
   const step=guide.step;
   const color=palette[guide.risk];
   const showEntry=guide.phase==="approach", showWall=guide.phase==="wall";
-  const a=project(step.from), b=project(step.to);
+  const a=project(step.entry || step.from), b=project(step.to);
   const landing=step.jump ? project(step.landing) : b;
-  const held=step.grip && step.proof?.hand ? project(guide.useHigh ? step.aim : step.proof.hand) : null;
+  const hand=guide.useHigh ? step.aim : step.proof?.hand || step.hold;
+  const held=hand ? project(hand) : null;
   const size=scale;
   ctx.save();
   ctx.lineJoin="round";ctx.lineCap="round";
+  if (step.hold && showEntry && a && held) {
+    drawLine(ctx,[a,held],1.6*size,gold,[3,4]);
+    if (!step.grip) marker(ctx,held,gold,"hold",4*size);
+  }
   if (step.runway && showEntry) {
     const start=project(step.runway);
     drawLine(ctx,[start,a],3*size,chalk);

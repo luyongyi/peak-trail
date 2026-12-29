@@ -108,12 +108,43 @@ export function lootForLayers(markers, layers, segment = null) {
   });
 }
 
+// Use the published size as a hard decompression bound. Keep the original
+// map ID, scene, layer and SHA checks independent of the wire encoding.
+async function unpackMarkers(response, entry, signal) {
+  const invalid = () => new Error(tr("物资点位校验未通过", "Map marker validation failed."));
+  if (!response.body || !Number.isSafeInteger(entry.size) || entry.size < 1 || entry.size > 24 * 1024 * 1024
+      || !hashPattern.test(entry.sha256 || "") || Number(response.headers.get("Content-Length") || 0) > 24 * 1024 * 1024) throw invalid();
+  const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+  const reader = stream.getReader();
+  const bytes = new Uint8Array(entry.size);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (signal?.aborted || offset + value.length > bytes.length) {
+        await reader.cancel();
+        if (signal?.aborted) return null;
+        throw invalid();
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally { reader.releaseLock(); }
+  if (signal?.aborted) return null;
+  if (offset !== entry.size) throw invalid();
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  if (Array.from(hash, v => v.toString(16).padStart(2, "0")).join("") !== entry.sha256) throw invalid();
+  return signal?.aborted ? null : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
 export function createMapLootLoader({ fetchImpl = globalThis.fetch, baseUrl = new URL("../../data/maps/", import.meta.url) } = {}) {
   const cache = new Map(), mapCache = new Map();
-  async function readSurvey(path, signal) {
+  async function readSurvey(path, signal, entry) {
     const response = await fetchImpl(new URL(path, baseUrl), { signal, cache: "no-cache" });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(tr("物资点位暂时无法读取", "Map markers are temporarily unavailable."));
+    if (entry?.encoding === "gzip") return unpackMarkers(response, entry, signal);
     const body = await response.text();
     if (body.length > 24 * 1024 * 1024) throw new Error(tr("物资点位数据超过上限", "Map marker data exceeds the size limit."));
     return signal?.aborted ? null : JSON.parse(body);
@@ -132,16 +163,18 @@ export function createMapLootLoader({ fetchImpl = globalThis.fetch, baseUrl = ne
       if (raw.schemaVersion !== 1 || String(raw.gameBuildId) !== build
           || !Array.isArray(raw.maps) || raw.maps.length > MAX_SURVEY_MAPS || !packPattern.test(mapPack.mapPackId || "")) return null;
       const entries = raw.maps.filter(entry => entry?.mapPackId === mapPack.mapPackId);
-      const entry = entries[0], path = `loot/${build}/${mapPack.mapPackId}.json`;
-      if (entries.length !== 1 || entry.path !== path || entry.sceneName !== mapPack.sceneName
+      const entry = entries[0], path = `loot/${build}/${mapPack.mapPackId}.json` + (entry?.encoding === "gzip" ? ".gz" : "");
+      if (entries.length !== 1 || entry.path !== path || (entry.encoding !== undefined && entry.encoding !== "gzip") || entry.sceneName !== mapPack.sceneName
           || entry.mapSlot !== mapPack.mapSlot || entry.sourceSceneSha256 !== mapPack.source?.sceneSha256) return null;
       if (signal?.aborted) return null;
       let mapRaw = mapCache.get(path);
       if (!mapRaw) {
-        mapRaw = await readSurvey(path, signal);
+        mapRaw = await readSurvey(path, signal, entry);
         if (!mapRaw || signal?.aborted) return null;
-        mapCache.set(path, mapRaw);
       }
+      mapCache.delete(path);
+      mapCache.set(path, mapRaw);
+      if (mapCache.size > 2) mapCache.delete(mapCache.keys().next().value);
       raw = mapRaw;
     }
     const survey = normalizeMapLoot(raw, mapPack);

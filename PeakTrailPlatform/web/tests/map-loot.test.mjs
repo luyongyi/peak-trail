@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import test from "node:test";
 import { createMapLootLoader, lootForLayers, normalizeMapLoot } from "../src/map-loot.js";
 import { createMapLootPanel } from "../src/map-loot-panel.js";
@@ -7,6 +9,35 @@ import { getLocale, setLocale } from '../src/i18n.js';
 const pack = (character = "a") => ({ mapPackId: `sha256-${character.repeat(64)}`, mapSlot: 0, sceneName: "Level_0",
   gameBuildId: "25306743", source: { sceneSha256: "f".repeat(64) }, layers: [
     { id: "shore", segment: 0, biome: "Shore" }, { id: "roots", segment: 1, biome: "Roots" }, { id: "void", segment: 5, biome: "Void" }] });
+test("compressed markers remain scene-bound, bounded, checksummed and capped at two cached maps", async () => {
+  const builds = ["a", "b", "c"].map(pack), chunks = new Map();
+  const maps = builds.map(m => {
+    const data = Buffer.from(JSON.stringify(catalog(m)));
+    const path = "loot/" + m.gameBuildId + "/" + m.mapPackId + ".json.gz";
+    chunks.set("/" + path, gzipSync(data));
+    return { mapPackId:m.mapPackId, sceneName:m.sceneName, mapSlot:m.mapSlot, sourceSceneSha256:m.source.sceneSha256,
+      path, encoding:"gzip", size:data.length, sha256:createHash("sha256").update(data).digest("hex") };
+  });
+  let count = 0;
+  function loader() {
+    return createMapLootLoader({ baseUrl:new URL("https://localhost/"), fetchImpl:async url=>{
+      if (chunks.has(url.pathname)) { count++; return new Response(chunks.get(url.pathname)); }
+      return Response.json({schemaVersion:1,kind:"map-loot-index",gameBuildId:builds[0].gameBuildId,maps});
+    }});
+  }
+  const load=loader();
+  for (const i of [0,1,0,2,0,1]) assert.equal((await load(builds[i])).markers.length,4);
+  assert.equal(count,4);
+  maps[0].size--;
+  await assert.rejects(loader()(builds[0]));
+  maps[0].size++;
+  maps[0].sha256="0".repeat(64);
+  await assert.rejects(loader()(builds[0]));
+  maps[0].path="../private.json.gz";
+  assert.equal(await loader()(builds[0]),null);
+  assert.equal(count,6);
+});
+
 const marker = (id, type, segment = 0, layerId = "shore") => ({ id, type, category: type === "berry" ? "item" : "chest",
   name: type, pos: [2, 3, 4], segment, layerId, placement: "fixed" });
 function catalog(map = pack()) {

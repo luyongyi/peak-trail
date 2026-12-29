@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { gunzipSync } from "node:zlib";
 import { normalizeMapLoot } from "../../web/src/map-loot.js";
 import { readVerifiedMapBuild, readVerifiedMapManifest } from "./verified-map-input.mjs";
 
@@ -79,8 +80,9 @@ async function readNativeMapLootSource(directory, build) {
   if (raw.kind !== "map-loot-index") return { raw, async readMap() { return raw; } };
   const entries = new Map();
   for (const entry of raw.maps) {
-    const path = `loot/${build}/${entry?.mapPackId}.json`;
+    const path = `loot/${build}/${entry?.mapPackId}.json` + (entry?.encoding === "gzip" ? ".gz" : "");
     if (!packPattern.test(entry?.mapPackId || "") || entries.has(entry.mapPackId) || entry.path !== path
+        || (entry.encoding !== undefined && entry.encoding !== "gzip")
         || !hashPattern.test(entry.sha256 || "") || !Number.isSafeInteger(entry.size)
         || entry.size < 1 || entry.size > 24 * 1024 * 1024) throw new Error("Invalid supply survey chunk reference");
     entries.set(entry.mapPackId, entry);
@@ -89,15 +91,20 @@ async function readNativeMapLootSource(directory, build) {
     const entry = entries.get(mapPackId);
     if (!entry) return null;
     // Only validated, generated paths are read; raw index paths are never resolved.
-    const chunk = await readSurvey(resolve(directory, "loot", String(build), `${mapPackId}.json`), 24 * 1024 * 1024);
-    if (chunk.body.length !== entry.size || createHash("sha256").update(chunk.body).digest("hex") !== entry.sha256)
+    const packed = entry.encoding === "gzip";
+    const file = mapPackId + (packed ? ".json.gz" : ".json");
+    const { body } = await readSurvey(resolve(directory, "loot", String(build), file), 24 * 1024 * 1024, false);
+    // Preserve the checksum of the original survey across storage changes.
+    const bytes = packed ? gunzipSync(body, { maxOutputLength: entry.size }) : body;
+    if (bytes.length !== entry.size || createHash("sha256").update(bytes).digest("hex") !== entry.sha256)
       throw new Error(`Supply survey chunk checksum mismatch: ${mapPackId}`);
-    const map = chunk.raw.maps?.[0];
-    if (chunk.raw.schemaVersion !== 1 || String(chunk.raw.gameBuildId) !== String(build)
-        || chunk.raw.maps?.length !== 1 || map?.mapPackId !== mapPackId
+    const raw = JSON.parse(bytes.toString("utf8"));
+    const map = raw.maps?.[0];
+    if (raw.schemaVersion !== 1 || String(raw.gameBuildId) !== String(build)
+        || raw.maps?.length !== 1 || map?.mapPackId !== mapPackId
         || map.sceneName !== entry.sceneName || map.mapSlot !== entry.mapSlot
         || map.sourceSceneSha256 !== entry.sourceSceneSha256) throw new Error(`Supply survey chunk identity mismatch: ${mapPackId}`);
-    return chunk.raw;
+    return raw;
   } };
 }
 

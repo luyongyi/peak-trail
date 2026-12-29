@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MeshoptDecoder } from '../../vendor/three/0.180.0/examples/jsm/libs/meshopt_decoder.module.js';
@@ -321,11 +321,12 @@ export async function exportGeometryLoot({ catalogPath, packsPath, outputPath, g
       const chunk = { schemaVersion: 1, gameBuildId: build, source: result.source,
         types: result.types.filter(type => used.has(type.id)), maps: [map] };
       const bytes = Buffer.from(`${JSON.stringify(chunk)}\n`, 'utf8');
-      const filename = `${map.mapPackId}.json`;
-      await writeFile(resolve(directory, filename), bytes);
+      const packed = bytes.length >= 65536;
+      const filename = map.mapPackId + (packed ? '.json.gz' : '.json');
+      await writeFile(resolve(directory, filename), packed ? gzipSync(bytes) : bytes);
       index.maps.push({ mapPackId: map.mapPackId, sceneName: map.sceneName, mapSlot: map.mapSlot,
         sourceSceneSha256: map.sourceSceneSha256, path: `loot/${build}/${filename}`,
-        sha256: sha256(bytes), size: bytes.length });
+        ...(packed ? { encoding: 'gzip' } : {}), sha256: sha256(bytes), size: bytes.length });
     }
     await writeFile(outputPath, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
   } else {

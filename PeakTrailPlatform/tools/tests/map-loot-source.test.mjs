@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
@@ -72,6 +73,24 @@ test("an indexed source reads only the selected map and supports the full 208-ma
   const output = await publicMapLootChunk(source, pack);
   assert.equal(JSON.parse(output.body).maps[0].markers.length, 1);
   assert.equal(await source.readMap(`sha256-${"f".repeat(64)}`), null);
+});
+
+test("packed surveys keep the native hash and size and only accept the canonical compressed path", async t => {
+  const f = await indexed(t);
+  const row = f.index.maps[0];
+  row.encoding = "gzip";
+  row.path += ".gz";
+  await writeFile(f.indexFile, JSON.stringify(f.index));
+  await writeFile(f.file + ".gz", gzipSync(f.body));
+  const source = await readMapLootSource(f.root, build);
+  assert.deepEqual(await source.readMap(pack.mapPackId), JSON.parse(f.body));
+  await writeFile(f.file + ".gz", gzipSync(f.body + " "));
+  await assert.rejects(source.readMap(pack.mapPackId));
+  await writeFile(f.file + ".gz", gzipSync(f.body.replace('"pos":[1,2,3]', '"pos":[9,2,3]')));
+  await assert.rejects(source.readMap(pack.mapPackId), /checksum mismatch/);
+  row.path = "../wrong.json.gz";
+  await writeFile(f.indexFile, JSON.stringify(f.index));
+  await assert.rejects(readMapLootSource(f.root, build), /chunk reference/);
 });
 
 test("changed chunk bytes are rejected even when valid JSON still has the same identity", async t => {

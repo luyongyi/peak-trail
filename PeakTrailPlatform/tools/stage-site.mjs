@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { readAscentAssets, stageAscentAssets } from "./lib/ascent-assets.mjs";
 import { readGameAssets, readMergedGameAssets } from "./lib/game-assets.mjs";
 import { requirePublishedCharacterAssets } from "./lib/player-visualization.mjs";
@@ -171,8 +172,11 @@ for (const build of new Set(mapPacks.map(pack => String(pack.manifest.gameBuildI
     const chunk = await publicMapLootChunk(surveySource, pack.manifest);
     // Keep only identities after preflight; 208 maps must not retain their
     // full marker JSON strings simultaneously in the deployment process.
-    chunks.push({ path: chunk.path, sha256: chunk.sha256, manifest: pack.manifest, surveySource });
-    entries.push(chunk.entry);
+    const size = Buffer.byteLength(chunk.body);
+    const compressed = profile === "server" && size >= 65536;
+    const entry = compressed ? { ...chunk.entry, path: chunk.path + ".gz", encoding: "gzip", size, sha256: chunk.sha256 } : chunk.entry;
+    chunks.push({ path: entry.path, compressed, sha256: chunk.sha256, manifest: pack.manifest, surveySource });
+    entries.push(entry);
   }
   if (!entries.length) throw new Error(`Map supply survey has no matching maps for build ${build}`);
   lootCatalogs.set(build, { index: { schemaVersion: 1, kind: "map-loot-index", gameBuildId: build,
@@ -190,7 +194,8 @@ for (const [build, { index, chunks }] of lootCatalogs) {
   for (const chunk of chunks) {
     const verified = await publicMapLootChunk(chunk.surveySource, chunk.manifest);
     if (verified.sha256 !== chunk.sha256) throw new Error(`Supply survey changed during staging: ${chunk.path}`);
-    await writeFile(resolve(outputDirectory, "data", "maps", chunk.path), verified.body);
+    const bytes = chunk.compressed ? gzipSync(verified.body, { level: 3 }) : verified.body;
+    await writeFile(resolve(outputDirectory, "data", "maps", chunk.path), bytes);
   }
 }
 for (const [filename, evidence] of trajectorySidecars) await writeFile(resolve(outputDirectory, "data", "maps", filename), JSON.stringify(evidence, null, 2) + "\n");
