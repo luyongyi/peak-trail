@@ -431,12 +431,14 @@ function liveDto(value, room, feature, request) {
       raw.coordinateSpace !== "unity-world-meters" || raw.timeUnit !== "milliseconds") throw new Error("upstream_invalid_response");
   const players = raw.players.filter(player => object(player) && !player.isCollector && playerId(player.playerId));
   const motion = motionDto(raw, request, players);
-  const auditedPose = isCurrentProjection(raw) && raw.projectionVersion === 1
-    && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip"
-    && /^(?:Level|Map)_[0-9]{1,6}$/.test(raw.sceneName);
+  const projected = isCurrentProjection(raw) && raw.projectionVersion === 1
+    && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip";
+  const airport = projected && raw.sceneName === "Airport";
+  const auditedPose = projected && /^(?:Level|Map)_[0-9]{1,6}$/.test(raw.sceneName);
   const hudActors = new Set(auditedPose && raw.navigationProjectionVersion === 4
     ? players.filter(p => p.isCollector === false && count(p.actorNumber) && p.playerId === `p${p.actorNumber}`).map(p => p.playerId) : []);
-  const appearanceActors = new Set(APPEARANCE_BUILDS.has(raw.gameBuildId) || auditedPose ? players.map(player => player.playerId) : []);
+  const appearanceActors = new Set(APPEARANCE_BUILDS.has(raw.gameBuildId) || auditedPose || airport
+    ? players.map(player => player.playerId) : []);
   const retainedAppearances = new Set();
   const lastSamples = new Map();
   let previous = motion.baseSequence ?? 0;
@@ -496,8 +498,6 @@ function liveDto(value, room, feature, request) {
   } : null;
   const movements = manifest && auditedPose && raw.navigationProjectionVersion === 3
     ? players.map(player => movementObservation(raw, player, lastSamples.get(player.playerId))).filter(Boolean) : [];
-  const airport = sceneName === "Airport" && isCurrentProjection(raw)
-    && raw.projectionVersion === 1 && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip";
   return { capture, live: { sceneEpoch: raw.sceneEpoch, lastSequence: raw.lastSequence, records, manifest, ...motion,
     ...observedZombies(raw),
     ...(auditedPose ? { ...observedCondorActions(raw, players), ...observedFrogs(raw),

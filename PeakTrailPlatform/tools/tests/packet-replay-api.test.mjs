@@ -6,6 +6,7 @@ import { createPacketReplayApi } from "../../server/packet-replay-api.mjs";
 import { createLiveServer } from "../../server/live-server.mjs";
 import { createLiveTrace, appendLiveRecord, tracePlayerStateAtTime } from "../../web/src/protocol.js";
 import { PacketWatchClient } from "../../web/src/packet-watch-client.js";
+import { mergeAirportPlayers } from "../../web/src/airport-players.js";
 
 const OPERATOR = "operator-only-test-key-not-the-collector-key";
 const API_KEY = "collector-private-test-key-0123456789012345";
@@ -439,6 +440,45 @@ test("audited Airport poses reach the player channel without a climbing map " + 
     client.consume(unknown);
     assert.deepEqual(updates.at(-1).participants, []);
     assert.equal(updates.at(-1).reset, true);
+    client.stop();
+  } finally { await f.close(); }
+});
+
+test("3.2 Airport preserves observed portraits on entry and change, excluding private data and unaudited scenes", async () => {
+  const appearance = { skinIndex: 2, eyesIndex: 5, mouthIndex: 7, accessoryIndex: 3, outfitIndex: 2, hatIndex: 1 };
+  const portrait = (playerId, sequence, hatIndex) => ({ sequence, sceneEpoch: 2, t: sequence * 21,
+    type: "appearance", playerId, appearance: { ...appearance, hatIndex, steamId: "private-steam-id" } });
+  let live = { ...LIVE, sceneName: "Airport", gameBuildId: "27441198", gameVersion: "3.2.0",
+    positionAuthority: "photon-character-hip", delivery: "snapshot", lastMotionSequence: 0, motion: [],
+    appearanceBaselines: [portrait("p1", 1, 1), portrait("p2", 2, 2), portrait("p3", 3, 3)] };
+  const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
+  try {
+    let players = new Map();
+    const client = new PacketWatchClient({ captureId: `DRXPTJAB.${FEATURE}`,
+      onAirport: update => { players = mergeAirportPlayers(players, update); } });
+    const poll = async () => (await fetch(f.base + client.endpoint())).json();
+    const entry = await poll();
+    assert.deepEqual(entry.live.appearanceBaselines, [{ type: "appearance", playerId: "p1", t: 21,
+      appearance: { ...appearance, ready: true, source: "photon-persistent-cosmetics" } }]);
+    client.consume(entry);
+    assert.equal(players.get("p1").appearance.hatIndex, 1);
+    live = { ...live, delivery: "delta", baseSequence: 10, lastSequence: 12, baseMotionSequence: 0,
+      records: [portrait("p1", 11, 5), portrait("p2", 12, 4)] };
+    const delta = await poll();
+    assert.equal(delta.live.appearanceBaselines, undefined);
+    assert.deepEqual(delta.live.records.map(e => e.sequence), [11]);
+    assert.ok(!JSON.stringify([entry, delta]).includes("private-steam-id"));
+    client.consume(delta);
+    assert.equal(players.get("p1").appearance.hatIndex, 5);
+    assert.equal(players.size, 1);
+    for (const overrides of [{ positionAuthority: "unknown" }, { sceneName: "MainMenu" }, { gameVersion: "3.1.0" }]) {
+      const original = live;
+      live = { ...live, baseSequence: 12, lastSequence: 13, records: [portrait("p1", 13, 6)], ...overrides };
+      const denied = await poll();
+      assert.equal(denied.live.airportParticipants, undefined);
+      assert.deepEqual(denied.live.records, []);
+      live = original;
+    }
     client.stop();
   } finally { await f.close(); }
 });
