@@ -496,7 +496,7 @@ function liveDto(value, room, feature, request) {
   } : null;
   const movements = manifest && auditedPose && raw.navigationProjectionVersion === 3
     ? players.map(player => movementObservation(raw, player, lastSamples.get(player.playerId))).filter(Boolean) : [];
-  const airport = sceneName === "Airport" && raw.gameBuildId === "26542162" && raw.gameVersion === "3.1.0"
+  const airport = sceneName === "Airport" && isCurrentProjection(raw)
     && raw.projectionVersion === 1 && raw.positionProjectionSupported === true && raw.positionAuthority === "photon-character-hip";
   return { capture, live: { sceneEpoch: raw.sceneEpoch, lastSequence: raw.lastSequence, records, manifest, ...motion,
     ...observedZombies(raw),
@@ -504,7 +504,7 @@ function liveDto(value, room, feature, request) {
       frogActions: observedAttackActions(raw.frogActions, raw.lastPacketSeconds, players,
         /^frog:[1-9][0-9]{0,9}$/, ["tongue", "ended"], false) } : {}),
     ...(movements.length ? { movements } : {}),
-    ...(airport ? { airportParticipants: participants } : {}),
+    ...(airport ? { airportParticipants: participants, gameVersion: raw.gameVersion } : {}),
     ...((manifest || airport) && baselines.size && motion.delivery !== "delta" ? { appearanceBaselines: [...baselines.values()] } : {}),
     sceneName, gameBuildId, hostName: capture.hostName, positionProjectionSupported: raw.positionProjectionSupported === true,
     positionSamples: count(raw.positionSamples) ? raw.positionSamples : 0,

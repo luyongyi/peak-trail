@@ -9,18 +9,26 @@ import { validatePacketReplayRelease, loadPacketReplayArtifact, verifyPacketRepl
 const required = ["Play-Replay.cmd", "README.zh-CN.txt", "release.json", "Prepare-NativeReplay.ps1", "Start-NativeReplay.ps1",
   "bridge/PeakPacketReplay.NativeBridge.BuildInput.dll", "tools/PeakPacketReplay.WindowsPatch.exe",
   "tools/PeakPacketReplay.WindowsPatch.dll", "licenses/dotnet-LICENSE.TXT", "licenses/Mono.Cecil-LICENSE.txt"];
+function fixtureManifest(legacy) {
+  return Buffer.from(JSON.stringify({
+    schema: legacy ? 1 : 2, installation: "bepinex5-in-game", toolsetVersion: "2026.11.08.1",
+    platform: "windows-x64", gameVersion: "3.0.1", gameBuildId: "26155610",
+  }));
+}
 function zip(names = required, { localNames = names, flags = 0, method = 0, windowsNames = false } = {}) {
   let localSize = 0;
   const local = [], entries = [];
   for (let index = 0; index < names.length; index++) {
     const encode = name => Buffer.from(windowsNames ? name.replaceAll("/", "\\") : name);
     const name = encode(`peak-packet-replay-windows/${names[index]}`), localName = encode(`peak-packet-replay-windows/${localNames[index]}`);
+    const legacy = names.includes("Play-Replay.cmd");
+    const contents = names[index] === "release.json" ? fixtureManifest(legacy) : Buffer.from("x");
     const header = Buffer.alloc(30); header.writeUInt32LE(0x04034b50); header.writeUInt16LE(flags, 6); header.writeUInt16LE(method, 8);
-    header.writeUInt32LE(1, 18); header.writeUInt32LE(1, 22); header.writeUInt16LE(localName.length, 26);
-    local.push(header, localName, Buffer.from("x"));
+    header.writeUInt32LE(contents.length, 18); header.writeUInt32LE(contents.length, 22); header.writeUInt16LE(localName.length, 26);
+    local.push(header, localName, contents);
     const entry = Buffer.alloc(46); entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(flags, 8); entry.writeUInt16LE(method, 10);
-    entry.writeUInt32LE(1, 20); entry.writeUInt32LE(1, 24); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(localSize, 42);
-    entries.push(entry, name); localSize += header.length + localName.length + 1;
+    entry.writeUInt32LE(contents.length, 20); entry.writeUInt32LE(contents.length, 24); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(localSize, 42);
+    entries.push(entry, name); localSize += header.length + localName.length + contents.length;
   }
   const central = Buffer.concat(entries), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50); end.writeUInt16LE(names.length, 8); end.writeUInt16LE(names.length, 10);
@@ -45,6 +53,8 @@ function inGameDescriptor(body) {
 test("new releases require the in-game DLL layout and keep the pinned old release readable", () => {
   const value = zip([...inGameFiles, "licenses/Mono.Cecil-LICENSE.txt"]);
   assert.equal(verifyPacketReplayBytes(value, inGameDescriptor(value)), value);
+  assert.throws(() => verifyPacketReplayBytes(value, { ...inGameDescriptor(value),
+    gameVersion: "3.2.0", gameBuildId: "27441198" }), /does not match/);
   assert.equal(verifyPacketReplayBytes(bytes, release), bytes);
   assert.throws(() => verifyPacketReplayBytes(bytes, inGameDescriptor(bytes)), /required in-game/);
   for (const missing of [0, 1, 2, 3]) {
@@ -65,6 +75,10 @@ test("Windows ZIP manifest pins exact repository, version, filename, platform an
   assert.deepEqual(validatePacketReplayRelease(release), release);
   const current = { ...inGameDescriptor(bytes), gameVersion: "3.1.0", gameBuildId: "26542162" };
   assert.deepEqual(validatePacketReplayRelease(current), current);
+  const latest = { ...current, gameVersion: "3.2.0", gameBuildId: "27441198" };
+  assert.deepEqual(validatePacketReplayRelease(latest), latest);
+  assert.throws(() => validatePacketReplayRelease({ ...latest, gameBuildId: current.gameBuildId }), /manifest/);
+  assert.throws(() => validatePacketReplayRelease({ ...current, gameBuildId: latest.gameBuildId }), /manifest/);
   for (const change of [{ version: "latest" }, { gameBuildId: "26134529" }, { gameVersion: "3.0" }, { platform: "linux" },
     { gameVersion: current.gameVersion }, { gameBuildId: current.gameBuildId },
     { filename: "Assembly-CSharp.dll" }, { downloadPath: "../private.zip" }, { bytes: 0 }, { bytes: 128 * 1024 * 1024 + 1 },
@@ -74,7 +88,7 @@ test("Windows ZIP manifest pins exact repository, version, filename, platform an
 
 test("ZIP verifies exact bytes, usable layout and matching local/central entries", () => {
   assert.equal(verifyPacketReplayBytes(bytes, release), bytes);
-  assert.deepEqual(inspectPacketReplayZip(bytes), { entries: required.length, expandedBytes: required.length });
+  assert.deepEqual(inspectPacketReplayZip(bytes), { entries: required.length, expandedBytes: required.length - 1 + fixtureManifest(true).length });
   assert.throws(() => verifyPacketReplayBytes(bytes.subarray(0, 10), release), /size/);
   const corrupt = Buffer.from(bytes); corrupt[31] ^= 1;
   assert.throws(() => verifyPacketReplayBytes(corrupt, release), /SHA-256/);

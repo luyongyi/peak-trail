@@ -10,5 +10,5 @@ if (!(args.length === 0 || args.length === 1 && args[0] === "--public" || localP
 const release = await readPacketReplayRelease(resolve(platform, "data/packet-replay/release.json"));
 if (args.length) {
   await loadPacketReplayArtifact(release, { localPath });
-  console.log(`Windows replay ${release.version}: ${localPath ? "local" : "public GitHub"} ZIP size, SHA-256, launchers and package paths verified (${release.bytes} bytes).`);
+  console.log(`Windows replay ${release.version}: ${localPath ? "local" : "public GitHub"} ZIP size, SHA-256, game build and package paths verified (${release.bytes} bytes).`);
 } else console.log(`Windows replay ${release.version} descriptor valid. Use --public to verify the download.`);

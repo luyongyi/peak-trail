@@ -34,7 +34,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round
 .language-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
 @media (max-width: 600px) {
   .mods-header { flex-wrap: wrap; padding: 20px 0; gap: 14px; }
-  .mods-actions { margin-left: auto; gap: 14px; }
+  .mods-actions { margin-left: auto; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
 }
 
 .mods-intro { padding: 51px 0 42px; text-align: center; }
@@ -69,6 +69,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round
 .mod-file span { white-space: nowrap; }
 .mod-install, .mod-guide { display: block; margin: 17px 0 0; min-height: 24px; color: #9cafa0; font-size: 11px; line-height: 1.8; text-align: center; }
 .mod-install code { font-family: inherit; color: #b9c8b7; white-space: nowrap; }
+.mod-legacy { margin-top: 16px; font-size: 13px; line-height: 1.75; color: var(--muted); overflow-wrap: anywhere; }
+.mod-legacy summary { color: var(--gold); text-align: center; padding: 8px 0; cursor: var(--cursor-pointer, pointer); }
+.mod-legacy p { margin: 8px 0; }
+.mod-legacy code { color: var(--text); }
+.mod-legacy .mod-guide { margin: 6px 0; padding: 5px; font-size: 12px; }
 .mod-guide span { padding-left: 6px; color: var(--gold); }
 .mods-footer { min-height: 89px; padding: 23px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; color: #788d7f; font-size: 10px; line-height: 1.8; }
 

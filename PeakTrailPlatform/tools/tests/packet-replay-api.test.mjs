@@ -403,8 +403,9 @@ test("unknown build and Airport never invent a level map manifest", async () => 
   } finally { await f.close(); }
 });
 
-test("audited Airport poses reach a separate player channel without inventing a climbing map", async () => {
-  let live = { ...LIVE, sceneName: "Airport", gameBuildId: "26542162", gameVersion: "3.1.0",
+for (const [gameBuildId, gameVersion] of [["26542162", "3.1.0"], ["27441198", "3.2.0"]])
+test("audited Airport poses reach the player channel without a climbing map " + gameVersion, async () => {
+  let live = { ...LIVE, sceneName: "Airport", gameBuildId, gameVersion,
     positionAuthority: "photon-character-hip", delivery: "snapshot", lastMotionSequence: 1,
     motion: [["p1", null, [[1, 233, 1.1, 2, 3, 60]]]] };
   const f = await fixture((req, res) => write(res, 200, { capture: SNAPSHOT, live }));
@@ -415,9 +416,11 @@ test("audited Airport poses reach a separate player channel without inventing a 
     const poll = async () => (await fetch(f.base + client.endpoint())).json();
     const value = await poll();
     assert.equal(value.live.manifest, null);
+    assert.equal(value.live.gameVersion, gameVersion);
     assert.deepEqual(value.live.airportParticipants, [{ playerId: "p1", nickname: "房主" }]);
     client.consume(value);
     assert.equal(snapshots[0].manifest, null);
+    assert.equal(snapshots[0].airportModelAvailable, true);
     assert.deepEqual(updates[0].records.find(row => row.type === "sample").pos, [1, 2, 3]);
     assert.deepEqual(updates[0].samples.map(s => s.t), [.233]);
     assert.equal(updates[0].participants.length, 1);
@@ -431,6 +434,8 @@ test("audited Airport poses reach a separate player channel without inventing a 
     live = { ...live, baseMotionSequence: 3, motion: [], positionAuthority: "unknown" };
     const unknown = await poll();
     assert.equal(unknown.live.airportParticipants, undefined);
+    live = { ...live, positionAuthority: "photon-character-hip", gameVersion: gameVersion === "3.1.0" ? "3.2.0" : "3.1.0" };
+    assert.equal((await poll()).live.airportParticipants, undefined);
     client.consume(unknown);
     assert.deepEqual(updates.at(-1).participants, []);
     assert.equal(updates.at(-1).reset, true);

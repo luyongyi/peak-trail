@@ -15,7 +15,7 @@ const IN_GAME_REQUIRED = ["README.zh-CN.txt", "release.json", "BepInEx/patchers/
   "BepInEx/plugins/PeakPacketReplay/PeakPacketReplay.dll"];
 const LEGACY_VERSION = "2026.10.31.2";
 const MAX_PACKAGE_MANIFEST_BYTES = 32 * 1024;
-const GAME_BUILDS = new Map([["3.0.1", "26155610"], ["3.1.0", "26542162"]]);
+const GAME_BUILDS = new Map([["3.0.1", "26155610"], ["3.1.0", "26542162"], ["3.2.0", "27441198"]]);
 
 export function packetReplayGameBuildId(gameVersion) {
   return GAME_BUILDS.get(gameVersion);
@@ -125,7 +125,9 @@ export function verifyPacketReplayBytes(bytes, release) {
   release = validatePacketReplayRelease(release);
   if (bytes.length !== release.bytes) throw new Error("Replay ZIP size mismatch");
   if (createHash("sha256").update(bytes).digest("hex") !== release.sha256) throw new Error("Replay ZIP SHA-256 mismatch");
-  inspectPacketReplayZip(bytes, { allowLegacy: release.version === LEGACY_VERSION });
+  // Also verify the embedded target during normal staging and CI, even if
+  // the descriptor was edited directly instead of using the publisher.
+  verifyPacketReplayPackageTarget(bytes, release);
   return bytes;
 }
 

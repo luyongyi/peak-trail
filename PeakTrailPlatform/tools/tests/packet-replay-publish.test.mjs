@@ -10,10 +10,10 @@ import { resolvePublishedReplay, updateReplayRelease } from "../update-packet-re
 const version = "2026.11.08.1", previousVersion = "2026.10.31.2";
 const filename = "peak-packet-replay-windows.zip";
 const previousGame = { gameVersion: "3.0.1", gameBuildId: "26155610" };
-const currentGame = { gameVersion: "3.1.0", gameBuildId: "26542162" };
+const currentGame = { gameVersion: "3.2.0", gameBuildId: "27441198" };
 const required = ["README.zh-CN.txt", "release.json", "BepInEx/patchers/PeakPacketReplay.Loader.dll",
   "BepInEx/plugins/PeakPacketReplay/PeakPacketReplay.dll"];
-function zip(extra = [], game = previousGame, toolsetVersion = version) {
+function zip(extra = [], game = currentGame, toolsetVersion = version) {
   const local = [], central = [], names = [...required, ...extra];
   let offset = 0;
   for (const item of names) {
@@ -34,7 +34,7 @@ function zip(extra = [], game = previousGame, toolsetVersion = version) {
   return Buffer.concat([...local, directory, end]);
 }
 const bytes = zip();
-function descriptor(selected = version, body = bytes, game = previousGame) {
+function descriptor(selected = version, body = bytes, game = currentGame) {
   return { schemaVersion: 1, version: selected, ...game, platform: "windows-x64",
     filename, downloadPath: `downloads/${filename}`, bytes: body.length, sha256: createHash("sha256").update(body).digest("hex"),
     artifactUrl: `https://github.com/luyongyi/peak-trail/releases/download/packet-replay-windows-${selected}/${filename}` };
@@ -75,12 +75,24 @@ test("publisher takes only an exact version and downloads anonymously from the f
 });
 
 test("publisher requires the embedded PEAK build and package version to match the selected release", async () => {
+  const history = { gameVersion: "3.1.0", gameBuildId: "26542162" };
+  const body = zip([], history);
+  const release = descriptor(version, body, history);
+  assert.deepEqual(await resolvePublishedReplay(version, { gameVersion: history.gameVersion,
+    fetchImpl: source({ release, body }) }), release);
+  await assert.rejects(resolvePublishedReplay(version, { gameVersion: currentGame.gameVersion,
+    fetchImpl: source({ release, body }) }), /does not match/);
   const current = zip([], currentGame);
   const expected = descriptor(version, current, currentGame);
   const gameVersion = currentGame.gameVersion;
   assert.deepEqual(await resolvePublishedReplay(version, { gameVersion, fetchImpl: source({ release: expected, body: current }) }), expected);
-  await assert.rejects(resolvePublishedReplay(version, { gameVersion, fetchImpl: source() }), /does not match/);
-  await assert.rejects(resolvePublishedReplay(version, { gameVersion: "3.2.0",
+  const older = zip([], previousGame);
+  const original = descriptor(version, older, previousGame);
+  assert.deepEqual(await resolvePublishedReplay(version, { gameVersion: previousGame.gameVersion,
+    fetchImpl: source({ release: original, body: older }) }), original);
+  await assert.rejects(resolvePublishedReplay(version, { gameVersion,
+    fetchImpl: source({ release: original, body: older }) }), /does not match/);
+  await assert.rejects(resolvePublishedReplay(version, { gameVersion: "3.2.1",
     fetchImpl: () => assert.fail("unsupported game builds must not reach the network") }), /supported PEAK game version/);
   const wrongVersion = zip([], currentGame, previousVersion);
   await assert.rejects(resolvePublishedReplay(version, { gameVersion,

@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   loadPacketReplayArtifact, packetReplayGameBuildId, readPacketReplayRelease,
-  validatePacketReplayRelease, verifyPacketReplayPackageTarget, PACKET_REPLAY_FILENAME,
+  validatePacketReplayRelease, PACKET_REPLAY_FILENAME,
 } from "./lib/packet-replay-release.mjs";
 
 const REPOSITORY = "luyongyi/peak-trail";
@@ -12,7 +12,7 @@ const MANIFEST = resolve(dirname(fileURLToPath(import.meta.url)), "../data/packe
 
 // A publisher selects a version, never a URL. The existing verifier remains the
 // compatibility gate for the supported PEAK game version and build.
-export async function resolvePublishedReplay(version, { gameVersion = "3.0.1", fetchImpl = globalThis.fetch } = {}) {
+export async function resolvePublishedReplay(version, { gameVersion = "3.2.0", fetchImpl = globalThis.fetch } = {}) {
   if (typeof version !== "string" || !/^\d{4}\.\d{2}\.\d{2}\.\d{1,4}$/.test(version))
     throw new Error("Use an existing Windows replay version such as 2026.11.08.1");
   const gameBuildId = packetReplayGameBuildId(gameVersion);
@@ -51,8 +51,7 @@ export async function resolvePublishedReplay(version, { gameVersion = "3.0.1", f
     bytes: asset.size, sha256: asset.digest.slice(7), artifactUrl,
   });
   // Reuse bounded public-GitHub download, digest and ZIP-content validation.
-  const bytes = await loadPacketReplayArtifact(release, { fetchImpl });
-  verifyPacketReplayPackageTarget(bytes, release);
+  await loadPacketReplayArtifact(release, { fetchImpl });
   return release;
 }
 
@@ -78,7 +77,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const args = process.argv.slice(2);
     if (args[0] !== "--version" || !(args.length === 2 || args.length === 4 && args[2] === "--game-version"))
-      throw new Error("Usage: node update-packet-replay-release.mjs --version YYYY.MM.DD.N [--game-version 3.0.1|3.1.0]");
+      throw new Error("Usage: node update-packet-replay-release.mjs --version YYYY.MM.DD.N [--game-version 3.0.1|3.1.0|3.2.0]");
     const result = await updateReplayRelease(args[1], { gameVersion: args[3] });
     console.log(`Windows replay ${result.release.version} for PEAK ${result.release.gameVersion}: verified public ZIP; descriptor ${result.changed ? "updated" : "unchanged"}.`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }

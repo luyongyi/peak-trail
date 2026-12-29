@@ -166,7 +166,10 @@ export class PacketWatchClient {
     const projection = live ?? { sceneEpoch: 0, manifest: null, records: [], lastSequence: 0 };
     const { sceneEpoch: epoch, manifest, records, lastSequence, delivery, baseSequence, baseMotionSequence, lastMotionSequence } = projection;
     const appearances = projection.appearanceBaselines ?? [];
-    const airport = projection.sceneName === "Airport" && projection.gameBuildId === "26542162"
+    // Both builds use the same airport transforms. The API verifies the
+    // build/version pair before including the airport roster.
+    const airportModelAvailable = projection.sceneName === "Airport" && routeProjection(projection);
+    const airport = airportModelAvailable
       && projection.positionProjectionSupported === true && Array.isArray(projection.airportParticipants);
     const airportParticipants = airport ? projection.airportParticipants : [];
     if (airportParticipants.length > 1024 || airportParticipants.some(player => !player ||
@@ -217,7 +220,7 @@ export class PacketWatchClient {
     const rawBuildId = String(manifest?.gameBuildId ?? projection.gameBuildId ?? "");
     const metadata = { status, epoch, capture, manifest, gameBuildId: /^[1-9][0-9]{0,19}$/.test(rawBuildId) ? rawBuildId : null,
       airport: projection.sceneName === "Airport",
-      airportModelAvailable: projection.sceneName === "Airport" && projection.gameBuildId === "26542162",
+      airportModelAvailable,
       sessionId: this.id, watchId: this.id,
       lastSeq: lastSequence, lastRecordAt: this.lastRecordAt ?? null };
     if (rebuild) {

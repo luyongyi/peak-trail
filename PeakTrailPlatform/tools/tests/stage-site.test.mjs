@@ -714,7 +714,13 @@ function packetZipFixture() {
     const name = Buffer.from(`peak-packet-replay-windows/${path}`);
     const header = Buffer.alloc(30); header.writeUInt32LE(0x04034b50); header.writeUInt16LE(name.length, 26);
     const entry = Buffer.alloc(46); entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(localSize, 42);
-    local.push(header, name); central.push(entry, name); localSize += header.length + name.length;
+    const content = path === "release.json" ? Buffer.from(JSON.stringify({
+      schema: 2, installation: "bepinex5-in-game", toolsetVersion: "2026.11.08.1",
+      platform: "windows-x64", gameVersion: "3.0.1", gameBuildId: "26155610",
+    })) : Buffer.alloc(0);
+    header.writeUInt32LE(content.length, 18); header.writeUInt32LE(content.length, 22);
+    entry.writeUInt32LE(content.length, 20); entry.writeUInt32LE(content.length, 24);
+    local.push(header, name, content); central.push(entry, name); localSize += header.length + name.length + content.length;
   }
   const directory = Buffer.concat(central), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50); end.writeUInt16LE(names.length, 8); end.writeUInt16LE(names.length, 10);

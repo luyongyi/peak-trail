@@ -30,7 +30,7 @@ test("all public navigation and download entrypoints use the current Windows pac
   for (const page of [mods, guide]) {
     assert.ok(page.includes(release.downloadPath));
     assert.match(page, /Windows/);
-    assert.match(page, /PEAK 3\.1\.0/);
+    assert.match(page, /PEAK 3\.2\.0/);
     for (const match of page.matchAll(/href="([^"#]+)"/g)) {
       if (match[1].includes("downloads/")) assert.equal(match[1].replace(/^\.?\//, ""), release.downloadPath);
     }
@@ -43,9 +43,14 @@ test("navigation instructions keep room consent, retention and native replay pre
   assert.match(record, /征得队友同意/);
   assert.equal((record.match(/data-replay-retention>录像最长保存 7 天/g) || []).length, 2);
   assert.match(guide, /录像最长保存 7 天/);
+  assert.match(guide, /data-language-toggle/);
+  assert.match(guide, /src="\.\/src\/mods-text\.js"/);
   assert.match(guide, /Windows x64/);
-  assert.match(guide, /正版 PEAK 3\.1\.0/);
-  assert.match(guide, /3\.0\.1 录像需要 PEAK 3\.0\.1 和对应的旧版组件/);
+  assert.match(guide, /正版 PEAK 3\.2\.0/);
+  assert.match(guide, /回放 3\.1\.0 或 3\.0\.1 录像/);
+  assert.match(guide, /PeakPacketReplay\.legacy-maps\.txt/);
+  assert.match(guide, /PEAK_Data\\StreamingAssets\\maps/);
+  assert.ok(guide.includes('href="https://github.com/luyongyi/peak-trail/releases/download/packet-replay-windows-2026.11.18.4/peak-packet-replay-windows.zip"'));
   assert.ok(guide.includes('href="https://github.com/luyongyi/peak-trail/releases/download/packet-replay-windows-2026.11.09.2/peak-packet-replay-windows.zip"'));
   assert.match(guide, /保持 Steam 登录/);
   assert.match(guide, /退出游戏/);
@@ -68,7 +73,7 @@ test("room entry shows the Lone Wolf badge and its version-specific character co
   const note = record.match(/<\/form>\s*<details class="lone-wolf-note">([\s\S]*?)<\/details>/)?.[1];
   assert.ok(note);
   assert.match(note, /<summary>[\s\S]*?使用导航不影响独狼徽章判定[\s\S]*?<\/summary>/);
-  assert.match(note, /PEAK 3\.1\.0[\s\S]*?TestWonRun\(\)[\s\S]*?Character\.AllCharacters\.Count == 1/);
+  assert.match(note, /PEAK 3\.2\.0[\s\S]*?TestWonRun\(\)[\s\S]*?Character\.AllCharacters\.Count == 1/);
   const src = note.match(/<img[^>]* src="(\.\/src\/badges\/[\w-]+\.jpg)"/)?.[1];
   assert.ok(src);
   const icon = await readFile(new URL(`../${src}`, import.meta.url));
